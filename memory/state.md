@@ -157,6 +157,37 @@
       実装ではなく**テストの検証方法**を契約ベースに変える必要がある (実装は正しい方向)
     - **parse の file 引数は引き続き plugin ファイル** (`word.RootParsedDocument.File` が plugin 側のため、
       instance parse のテキストがそこから取れない)
+  - **★ ユーザ指摘 (Stage H (25) の設計方針・最重要)**
+    > `InMemorySystemVerilogCore` 自体が Item Tree を持って、Updater も持つ。しか方法がないと思います。
+    > `InMemorySystemVerilogCore` の代わりに `Data.Item` / `pluginVerilog.Data` をまるごと持ってきて
+    > LSP と接続できるようにするしかないのでは
+    - **指摘は正しい (実測で確認)**: LSP は**既に** `Data.Item` ツリーを持っている
+      (`InMemoryProject._pluginItems` = `Dictionary<string, CodeEditor2.Data.TextFile>`、
+      `RegisterPluginItem` / `GetPluginItem` で管理し、`Folder` も作って `parent.Items.AddOrUpdate` している)。
+      つまり **`Data.Item` ツリー + Updater が既にあり、その上に `InMemoryTreeNode` という
+      2 本目のツリーを私が作ってしまっていた**。同じものの表現が 2 つある状態
+    - **だから `CreateInstanceItem` が null でも足りない**: 1 本目のツリー (`Data.Item`) を
+      作らないと、`include` 解決 (item tree 経由) も `SimulationSetup` も動かない。
+      2 本目 (`InMemoryTreeNode`) だけでは原理的に届かない
+    - **`Data.Item` が UI 依存か実測**: `Item.cs` の Avalonia 参照は **`Remove()` の 1 箇所だけ**
+      (`Dispatcher.UIThread.CheckAccess` / `Post`)。それ以外の言及はすべて経緯コメント。
+      **`Item` 自体はほぼ UI フリー**なので、「まるごと持ってくる」方は現実的
+  - **★ 今回の修正 (指摘に沿って戻した)**: `PrepareItemTree` を **Updater 実行に戻した**
+    (`IVerilogInstanceItemSource` で builder から答える形は残すが、`Data.Item` ツリーを正とする)。
+    全 1313 合格を維持
+  - **Next (ユーザ指摘の設計に進むための段取り)**
+    1. **`InMemoryTreeNode` (2 本目のツリー) を廃止し、`Data.Item` + Updater に一本化する**
+       - 一覧 (`GetHierarchyChildren`) は `pluginFile.Items` (= Updater が作った `Data.Item`) を
+         `IVerilogHierarchyNode` 経由で descriptor に変換する
+       - クリック (`RebuildAsInstance`) も同じツリーを辿る
+       - `IVerilogTreeNodeFactory` / `VerilogTreeBuilder` は**エディタ側の実装**として残す
+         (LSP は Updater 経由で同じ結果を得る)
+    2. これで `CreateInstanceItem` が**必要になる** (1 本目のツリーを作るため) ので、
+       `InMemoryParserSettings` の `CreateInstanceItem` は **plugin の実装に戻す**
+    3. その後 parse の file 引数を契約化できる
+    4. **注意**: `Item.Remove()` の `Dispatcher` 依存は、LSP では
+       `Dispatcher.UIThread.CheckAccess()` が false を返し `Post` が何もしない可能性がある
+       (要確認)。必要なら `Item` 側にフックを足す
   - **注意**: この領域は**同じ失敗 (5 / 6 / 4 件、`5` が `8`) を 6 回踏んでいる**。
     変更したら必ず `--filter FullyQualifiedName~ParameterOverride` で即確認すること
 
