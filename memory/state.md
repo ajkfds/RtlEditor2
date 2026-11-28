@@ -3,6 +3,73 @@
 
 ## 進行中タスク (最新)
 
+- **Stage J 完了: LSP が `SystemVerilogCore` の `VerilogItem` ツリーを直接見る構成へ移行 (第 2 のツリーを削除)** (ビルド 0 errors、テスト 1313 合格)
+  - ユーザ指示 (設計方針・確定):
+    > SystemVerilogCoreのVerilogItem Treeで一番基盤となるデータを保持。VerilogTreeUpdater / VerilogItemFactory はそのupdator/ factoryと推測。これは構築中のメイン実装と推測。消さないこと。
+    > LSPはImMemoryFile/InmemoryTreeNodeではなくSystemVerilogCoreのVerilogItemを取得する構成に変更。
+    > 基本的にLSP自体でデータを持たず、実データはSystemVerilogCoreから取得すること。
+    > RtlHierarchy nodeの更新もSystemVeriogCoreのVerilogItemを観ていこなうこと。
+  - **着手時の状態 (中断セッションからの復帰)**: ビルドもテストも通っていた (0 errors / 1313 合格) が、
+    `VerilogTreeUpdater` / `VerilogItemFactory` は **リポジトリ全体で参照元ゼロ**。道具は揃っていたが
+    LSP 側の差し替えが未着手で、`InMemoryTreeNode` が現役のままだった
+  - **★ 判断: 未接続の 2 つは「構築中のメイン実装」なので削除せず、接続まで完遂した**
+  - **SystemVerilogCore 側 (コミット `f954a4b`)**
+    | 変更 | 内容 |
+    |---|---|
+    | `VerilogItem.ParseIfNeeded` (新設) | 「このインスタンスを自分として parse してから子を出せ」というホスト設置フック。**item が自分で自分を展開可能にする**入口 |
+    | `VerilogItem.ParsedResult` | `virtual` 化 (ホストが別の場所に結果を持つため) |
+    | `VerilogInstanceItem.ParsedResult` | override。インスタンスの結果は**自分専用**(ファイルの素の parse ではない) |
+    | `VerilogItemFactory(project, parseIfNeeded)` | フックを受け取り、生成した全ノードに設置 |
+    | `VerilogItemFactory.Adopt` (新設) | 生成した子を **親の `Items` に登録**。一覧・クリック経路・simulation setup が同じ構造を歩く |
+    | `VerilogTreeUpdater.Update` | 子を作る前に `item.ParseIfNeeded?.Invoke(item)` |
+  - **LSP 側 (コミット `3a8d6c9`)**
+    | 変更 | 内容 |
+    |---|---|
+    | `GetHierarchyChildren` | ルートを `this` (= `InMemoryFile` = `VerilogItemFile`) に。`InMemoryTreeNode` 生成を削除 |
+    | `GetTreeNodeChildren` | `VerilogTreeUpdater.Update` + `VerilogItemFactory(project, ParseInstanceItem)` に置換 |
+    | `ParseInstanceItem` (新設) | インスタンスノードを**自分自身として** parse (parameter override 適用) し `ParsedResult` を埋める |
+    | `InMemoryFile.ParsedResult` | `ParsedDocument` を返す override にし、**parse 結果を 1 つに保つ** |
+    | `InMemoryProject.GetFileForRelativePath` (新設) | 相対パス → `InMemoryFile` (ノードが buffer を引くため) |
+    | `InMemoryFile.TextGeneration` (新設) | テキスト差し替えのたびに増える世代番号 |
+    | `InMemorySystemVerilogCore.instanceParseGeneration` | ノードが「どの世代のソースから parse したか」を弱参照で保持 |
+    | `Server/InMemoryTreeNode.cs` | **削除** (455 行) |
+    | csproj | 入れ子複製の `Compile Remove` を削除 (複製自体を消したため) |
+  - **★ 実測で確定した落とし穴 (再発防止)**
+    1. **document version は陳腐化判定に使えない**: `SetText` が `new InMemoryCodeDocument(text)` で
+       document を作り直すため **version が 0 に戻る**。依存モジュールを編集しても
+       「version が同じ = 変化なし」に見え、古いインスタンス一覧が残った (テスト 1 件が失敗)。
+       → ホスト側の `TextGeneration` で判定する方式にした
+    2. **未解決 module の子ノードを作らない**: 旧ツリーは作らなかったが新 factory は作っていたため
+       「展開しても空」の矢印が出た (`InstanceOfUndefinedModule_IsNotExpandable`)。
+       → `TryResolve` が null なら `CreateInstance` が null を返す
+    3. **`FindInstanceItem` は自分で parse を促す必要がある**: 子の `ParsedResult` は展開時に埋まるため、
+       名前引きだけでは null が返る (`InstanceClick_RegistersInstanceParsedDocuments`)
+  - **実測 (成果)**
+    | 計測 | 前 | 後 |
+    |---|---|---|
+    | LSP のツリー実装 | **2 つ** (`InMemoryTreeNode` + `VerilogItem`) | **1 つ** (`VerilogItem`) |
+    | `InMemoryTreeNode.cs` | 455 行 | **削除** |
+    | LSP のビルド警告 | 740 (入れ子複製の二重コンパイル) | **31** |
+    | `VerilogTreeUpdater` / `VerilogItemFactory` の参照元 | **0** | **LSP の階層経路 (現役)** |
+  - **検証**: `SystemVerilogLanguageServer` / `SystemVerilogCore` / `CodeEditor2VerilogPlugin` /
+    `RtlEditor2.Desktop` すべて 0 errors / `dotnet test` **1313 合格 / 0 失敗** /
+    `WorkspaceHierarchyTests` 46 合格
+  - **残る LSP の `pluginVerilog` 依存 (実測、`Server/` 内)**: 3 系統
+    | 系統 | 箇所 | 除去に必要なこと |
+    |---|---|---|
+    | **parse の file 引数** (`CreateVerilogFile` / `_verilogFile` / `GetPluginVerilogFileForParse`) | 約 8 | `ParseSystemVerilogAsync` / `ParseInstanceAsync` に **`this` (InMemoryFile) を渡す**。state.md 記録のとおり `CreateInstanceItem` が editor の `TextFile` を要求する点が最後の壁 |
+    | **plugin item tree 構築** (`GetOrCreatePluginItem` / `SetPluginItemText` / `RegisterPluginItem`) | 約 10 | これも `CreateInstanceItem` と同じ壁 (editor item が要る) |
+    | **simulation setup** (`LspHandler.HierarchyMenu`) | 6 | `SimulationSetup` の契約化 |
+  - **Next**
+    1. `ModuleInstantiation.ParseAsync` の即時 parse 経路から `CreateInstanceItem` 依存を外す
+       (item 登録と parse の分離)。これが解けると上の 2 系統 (約 18 箇所) がまとめて外れる
+    2. その後 `InMemoryParserSettings.CreateInstanceItem` を null に戻し、`_pluginItems` / `CreateVerilogFile` を削除
+    3. 最後に `SimulationSetup` を契約化して `pluginVerilog` 参照ゼロへ
+  - **教訓**: 「道具はあるが誰も呼んでいない」状態は**未完成**であり、放置すると次のセッションが
+    「壊れた」と誤診する。中断時は必ず「参照元ゼロの新規実装」を探して状態を確定すること
+
+## 旧: 進行中タスク (Stage I)
+
 - **Stage I 完了: Item(データ層) / Node(表示層) の更新経路を確立 (実機確認済み)** (ビルド 0 errors、テスト 1313 合格)
   - **ユーザ指示 (設計方針・確定)**:
     > UpdaterはもともとpluginVerilogのData.Itemを更新するためのもので、NavigatePanelNodeは必要に応じて呼んで更新していたはずです。
