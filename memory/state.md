@@ -3,7 +3,33 @@
 
 ## 進行中タスク (最新)
 
-- **Stage I: Item(データ層) / Node(表示層) の反映機構を LSP 規約に揃える (設計確定・着手前)**
+- **Stage I 完了 (1〜6): データ層からツリー構築を外し、表示層が再構成する形にした** (ビルド 0 errors、テスト 1313 合格)
+  - **★ 最大の成果: `VerilogCommon.Updater` (111 行) を削除**
+    - 6 箇所 (`VerilogFile` / `VerilogModuleInstance` / `InterfaceInstance` / `ImportedPackage` /
+      `VerilogHeaderFile` / `VerilogHeaderInstance`) の `UpdateAsync` から
+      `Updater.UpdateAsync(...)` を削除し、**`NotifyPresentationChanged()` だけ**にした
+    - これで **`Item.Items` は item ツリー専用**になり、階層は表示層が保持する
+  - **新規 `NavigatePanel/NavigateChildBuilder.cs`** (表示層):
+    `VerilogTreeBuilder.BuildChildren(...)` を呼び、`NavigatePanelNode.ReplaceChildNodes(...)` で適用する
+    - doc に「かつては `Updater` がデータ層から `Item.Items` を直接書き換えていた（逆方向）」と経緯を明記
+  - **新規 `NavigatePanelNode.ReplaceChildNodes(IEnumerable<NavigatePanelNode>)`**:
+    子の差し替えと、置き換えられたノードの `Dispose()`（データ層購読の解除）
+  - **移行したノード**: `VerilogFileNode` / `ImportedPackageNode` / `InterfaceInstanceNode`
+  - **LSP**: `PrepareItemTree` から Updater 呼び出しを削除（no-op 化）
+  - **実機確認済み (ユーザ)**: `Updater` 削除後も階層表示・編集後の更新が動作
+  - **コミット**: CodeEditor2 `d734724` / CodeEditor2VerilogPlugin `d5b6d5b` `644bcad` `6a3eea1` `e76ba14` /
+    SystemVerilogLanguageServer `2712a28`、メイン `be82b9e` `f9fd627` `d4427da` `d8b92d0` `4755fd0`
+  - **★ 判断: `InMemoryTreeNode` は削除しない (残す)**
+    - 前回 `VerilogItem` に統合しようとして **22 件失敗**した (理由: `VerilogItem.Items` は
+      include 解決用のファイル・フォルダツリーで、そこにインスタンスノードを混ぜると壊れる)
+    - `InMemoryTreeNode` の実際の役割は **`VerilogTreeBuilder` の入出力アダプタ**であり、
+      データ層 (`VerilogItem`) とも表示層 (`HierarchyNodeDescriptor`) とも別物。
+      RtlEditor 側も同じ構造 (`EditorTreeNode` / `EditorTreeNodeFactory` が builder のアダプタ) なので、
+      **両ホストが対称な形**になっている
+    - したがって「削除すべき重複」ではなく「builder の契約に合わせるためのアダプタ」。
+      削ると `VerilogTreeBuilder` の契約を変えることになり、利得がない
+
+- **Stage I (旧・設計記録): Item(データ層) / Node(表示層) の反映機構を LSP 規約に揃える**
   - ユーザ指示 (設計方針・確定):
     > RtlEditorがItem TreeとNavigate Nodeに分かれているのはItemTreeはスレッドフリーで複数のスレッドから参照、
     > 修正される可能性のある基底情報であり、NavigateNodeはUIスレッドでそれを反映して更新されていく表示情報です。
