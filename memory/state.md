@@ -3,32 +3,68 @@
 
 ## 進行中タスク (最新)
 
-- **Stage I 完了 (1〜6): データ層からツリー構築を外し、表示層が再構成する形にした** (ビルド 0 errors、テスト 1313 合格)
-  - **★ 最大の成果: `VerilogCommon.Updater` (111 行) を削除**
-    - 6 箇所 (`VerilogFile` / `VerilogModuleInstance` / `InterfaceInstance` / `ImportedPackage` /
-      `VerilogHeaderFile` / `VerilogHeaderInstance`) の `UpdateAsync` から
-      `Updater.UpdateAsync(...)` を削除し、**`NotifyPresentationChanged()` だけ**にした
-    - これで **`Item.Items` は item ツリー専用**になり、階層は表示層が保持する
-  - **新規 `NavigatePanel/NavigateChildBuilder.cs`** (表示層):
-    `VerilogTreeBuilder.BuildChildren(...)` を呼び、`NavigatePanelNode.ReplaceChildNodes(...)` で適用する
-    - doc に「かつては `Updater` がデータ層から `Item.Items` を直接書き換えていた（逆方向）」と経緯を明記
-  - **新規 `NavigatePanelNode.ReplaceChildNodes(IEnumerable<NavigatePanelNode>)`**:
-    子の差し替えと、置き換えられたノードの `Dispose()`（データ層購読の解除）
-  - **移行したノード**: `VerilogFileNode` / `ImportedPackageNode` / `InterfaceInstanceNode`
-  - **LSP**: `PrepareItemTree` から Updater 呼び出しを削除（no-op 化）
-  - **実機確認済み (ユーザ)**: `Updater` 削除後も階層表示・編集後の更新が動作
-  - **コミット**: CodeEditor2 `d734724` / CodeEditor2VerilogPlugin `d5b6d5b` `644bcad` `6a3eea1` `e76ba14` /
-    SystemVerilogLanguageServer `2712a28`、メイン `be82b9e` `f9fd627` `d4427da` `d8b92d0` `4755fd0`
-  - **★ 判断: `InMemoryTreeNode` は削除しない (残す)**
-    - 前回 `VerilogItem` に統合しようとして **22 件失敗**した (理由: `VerilogItem.Items` は
-      include 解決用のファイル・フォルダツリーで、そこにインスタンスノードを混ぜると壊れる)
-    - `InMemoryTreeNode` の実際の役割は **`VerilogTreeBuilder` の入出力アダプタ**であり、
-      データ層 (`VerilogItem`) とも表示層 (`HierarchyNodeDescriptor`) とも別物。
-      RtlEditor 側も同じ構造 (`EditorTreeNode` / `EditorTreeNodeFactory` が builder のアダプタ) なので、
-      **両ホストが対称な形**になっている
-    - したがって「削除すべき重複」ではなく「builder の契約に合わせるためのアダプタ」。
-      削ると `VerilogTreeBuilder` の契約を変えることになり、利得がない
-
+- **Stage I 完了: Item(データ層) / Node(表示層) の更新経路を確立 (実機確認済み)** (ビルド 0 errors、テスト 1313 合格)
+  - **ユーザ指示 (設計方針・確定)**:
+    > UpdaterはもともとpluginVerilogのData.Itemを更新するためのもので、NavigatePanelNodeは必要に応じて呼んで更新していたはずです。
+    > 現状の構成ではSystemVerilogCoreのVerilogItemをUpdateするUpdaterが一つあってVerilogItemを更新し、
+    > Node更新はpluginVerilog/SystemVerilogLanguageServer側で再構成するのが本来の構成では？
+    > SystemVerilogCoreのVerilogDataItem -> pluginVerilog.Data.Item -> pluginVerilog.NavigateNode
+    > の更新の経路が何か壊れてませんか？
+  - **確立した更新経路 (これが正)**
+    ```
+    SystemVerilogCore.Tree.VerilogTreeBuilder       規則 (UI フリー、両ホスト共有)
+            ↓
+    pluginVerilog.Data.VerilogCommon.Updater        VerilogItem (Data.Item) を更新
+            ↓ Item.Items  (スレッドフリーな基底情報)
+    pluginVerilog.Data.Item
+            ↓ PresentationChanged (通知のみ)
+    pluginVerilog.NavigatePanelNode                  Item を読んで再構成 (UI スレッド)
+    ```
+    - **`Updater` はデータ層の更新役**。6 種類すべての item で `UpdateAsync` から呼ぶ:
+      `VerilogFile` / `VerilogModuleInstance` / `InterfaceInstance` / `ImportedPackage` /
+      `VerilogHeaderFile` / `VerilogHeaderInstance`(親ファイル経由)
+    - **Node は `Item.Items` を読むだけ** (`UpdateSubNodes`)。自分で builder を呼ばない
+  - **★ 試して撤回した設計 (重要な教訓)**
+    - 「データ層からツリー構築を外し、表示層が再構成する」形にした (`Updater` 削除 +
+      `NavigateChildBuilder` を表示層に新設) → **撤回**。理由:
+      1. 「子を作る」責務が各 Node に分散し、`VerilogModuleInstanceNode` などで漏れて
+         **instance の子が空**になった (ユーザ報告「子ノードが表示されるものとされないものがある」)
+      2. ユーザ指摘のとおり、`Updater` は**データ層の更新役**であり、削除すると
+         `Item.Items` を埋める者がいなくなる (実測: `Items.ReplaceTo` の呼び出し元が 0 になった)
+    - **教訓**: 2 層分離では「データを書く者」と「読む者」を混ぜない。表示層に書き込みを移すと
+      読み手 (`ParseHierarchy` / `SimulationSetup` / 他 Node) が空のデータを見る
+  - **★ 復元時の失敗と修正 (記録)**
+    - `Updater` を復元した際、6 箇所のうち **`VerilogFile` の 1 箇所しか直っておらず**、
+      5 箇所は `NotifyPresentationChanged()` のままだった → **子ノードが全く表示されない**と報告された
+    - 原因: `git checkout` の対象指定が不完全。**ビルドもテストも通った**ため気づけなかった
+      (sv-tests 1313 件はパーサのみで、階層表示を検証しない)
+    - **教訓**: この種の変更は `grep -n "Updater.UpdateAsync" -- "*.cs"` で
+      **6 箇所すべてを機械確認**してから報告する
+  - **今回の検証**: `CodeEditor2VerilogPlugin` / `RtlEditor2.Desktop` 0 errors /
+    `dotnet test` **1313 合格 / 0 失敗** / **実機確認済み (ユーザ)**
+  - **コミット**: CodeEditor2 `d734724` `1726c22` / CodeEditor2VerilogPlugin `93dd4aa` `54e7f84` /
+    SystemVerilogLanguageServer `2712a28` `4f33b88` /
+    メイン `be82b9e` `f9fd627` `d4427da` `d8b92d0` `4755fd0` `1ebb859` `912d560` `3d9e426`
+  - **この過程で直した既存バグ (副産物)**: `CodeDocument.CopyColorMarkFrom` が
+    **コピー元の foldings しかソートしていなかった** → `FoldingManager.UpdateFoldings` が
+    "newFoldings must be sorted by start offset" で例外。コピー先もソート + `CodeView.UpdateFoldings`
+    にも防御を追加 (`1726c22`)
+  - **維持されている成果 (Stage H 以降)**
+    | 変更 | 状態 |
+    |---|---|
+    | `SystemVerilogCore.Data` の Item ツリー (`VerilogItem` / `VerilogItemProject` / `VerilogItemFile` / `VerilogInstanceItem` / `VerilogIncludeFile`) | 維持 |
+    | `InMemoryProject` が `VerilogItemProject` 派生 | 維持 |
+    | `InMemoryFile` がツリーノード (`VerilogItemFile` 派生) | 維持 |
+    | UI フリーな include 解決 (`VerilogIncludeFileFactory`) | 維持 |
+    | `IVerilogProject.Items` を UI フリーなツリーで返す | 維持 |
+    | parser が `VerilogInstanceItem` を作って登録 (`CreateInstanceItem` は削除) | 維持 |
+    | `Item.Remove()` から Dispatcher 除去 | 維持 |
+  - **Next**
+    1. `SystemVerilogLanguageServer` の `pluginVerilog` 依存 (約 32 箇所) の除去。
+       内訳は `_pluginItems` (`Data.TextFile`) と `CreateVerilogFile` 関連。
+       **`Updater` がデータ層に戻ったので、`_pluginItems` は引き続き必要** (LSP も同じ
+       `Data.Item` ツリーで更新するため)。ここを外すには「LSP 用の UI フリーな Updater」が要る
+    2. `InMemoryTreeNode` は残す (builder の契約アダプタ。RtlEditor の `EditorTreeNode` と対称)
 - **Stage I (旧・設計記録): Item(データ層) / Node(表示層) の反映機構を LSP 規約に揃える**
   - ユーザ指示 (設計方針・確定):
     > RtlEditorがItem TreeとNavigate Nodeに分かれているのはItemTreeはスレッドフリーで複数のスレッドから参照、
