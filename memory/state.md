@@ -3,6 +3,65 @@
 
 ## 進行中タスク (最新)
 
+- **Stage I: Item(データ層) / Node(表示層) の反映機構を LSP 規約に揃える (設計確定・着手前)**
+  - ユーザ指示 (設計方針・確定):
+    > RtlEditorがItem TreeとNavigate Nodeに分かれているのはItemTreeはスレッドフリーで複数のスレッドから参照、
+    > 修正される可能性のある基底情報であり、NavigateNodeはUIスレッドでそれを反映して更新されていく表示情報です。
+    > RtlEditorにおけるNavigateNodeがLSPにおけるRtlHierarchyのNodeに相当します。
+    > LSP protocolは呼び出しかた決まっているので、pluginVerilog とSystemVerilogCoreの間のやりとりは
+    > SystemVerilogLanguageServerとpluginVerilogの間のやりとりのしかたに準じるべきです。
+    > よってNavigatePanelNodeもHierarchyInvalidをもらってNavigatePanelNode側で再構成すべきでしょう。
+  - **2 層の責務 (ユーザ定義)**
+    | 層 | スレッド | 中身 | 例 |
+    |---|---|---|---|
+    | **Item Tree** | **スレッドフリー** (複数スレッドから参照・修正) | 基底情報 | `Name` / `RelativePath` / `Items` / `ParsedResult` |
+    | **Node** | **UI スレッド専用** | 表示情報 | アイコン / 展開・選択状態 / ContextMenu |
+    | | | | RtlEditor = `NavigatePanelNode` / LSP = RtlHierarchy の node (descriptor) |
+  - **★ 現状の唯一の不整合 = `Updater`**
+    - `Item.PresentationChanged` (通知のみ、スレッドフリー) → `NavigatePanelNode` が `Post(UpdateVisual)` … **規約に整合**
+    - `TextFile.HierarchicalRefreshRequested` (通知のみ) → `NavigatePanelNode` が `HierarchicalVisibleUpdateAsync()` … **規約に整合**
+    - **`VerilogCommon.Updater` (111 行) が `Item.Items` を直接書き換える** … **★ 逆方向**
+      - 「データ層が構造を決めている」状態。LSP 規約では**表示層が再構成の主体**
+      - これが `Item.Items` に「item ツリー」と「階層」を混在させている原因であり、
+        LSP 側に `InMemoryTreeNode` という中間層が必要になった理由
+  - **目標とする形**
+    ```
+    VerilogItem (データ層、スレッドフリー)
+      ├─ Name / RelativePath / ParsedResult
+      ├─ Items (item ツリー: ファイル / フォルダ / include) ← include 解決専用
+      └─ PresentationChanged イベント (通知のみ)
+            ↓ 通知 (スレッドフリーに発火)
+    NavigatePanelNode (表示層、UI スレッド)   ← LSP の HierarchyNodeDescriptor に相当
+      ├─ 通知を受けて VerilogTreeBuilder で子を自分で再構成
+      ├─ 展開・選択・アイコンを保持
+      └─ VS Code は descriptor を受けて毎回描画 (状態はクライアント側)
+    ```
+  - **`Updater` の呼び出し元 (実測 6 箇所 / 111 行)**
+    | ファイル | 行 |
+    |---|---|
+    | `Data/VerilogFile.cs` | 773 |
+    | `Data/VerilogModuleInstance.cs` | 412 |
+    | `Data/InterfaceInstance.cs` | 337 |
+    | `Data/ImportedPackage.cs` | 283 |
+    | `Data/VerilogHeaderFile.cs` | 168 |
+    | `Data/VerilogHeaderInstance.cs` | 479 |
+  - **段取り (各段でビルド + 全テスト + コミット)**
+    1. **`VerilogTreeBuilder` を表示層から呼べるようにする** — 現状 `Updater` が
+       `EditorTreeNodeFactory` 経由でノードを作っている。この factory を
+       `NavigatePanelNode` 側へ移せるか実測 (editor のノードは `Data.Item` を包むので、
+       factory が `Data.Item` を作る現状の形は変えられない可能性が高い)
+    2. **`NavigatePanelNode` に再構成の入口を作る** (`RebuildFromParseResultAsync`)
+       — `Updater` の中身を移す。`Item.Items` への書き込みは**表示層が行う**形にする
+    3. **`Item.PresentationChanged` の購読で再構成を起動** — `HierarchicalRefreshRequested` を
+       廃止し、1 本の通知に統合する
+    4. **`Updater` を削除**し、6 箇所の呼び出しを「通知するだけ」に変える
+    5. **LSP 側**: `PrepareItemTree` / `GetHierarchyChildren` を
+       「`VerilogItem` から直接 descriptor を作る」に変え、`InMemoryTreeNode` を削除
+  - **注意 (前回の失敗から)**: `VerilogItem` に `Items` (item ツリー) と `TreeNodeChildren` (階層) を
+    **両方持たせると 22 件失敗**した。階層は `Item.Items` に混ぜず、**表示層が保持する**のが正しい
+    (RtlEditor の `NavigatePanelNode.Nodes` がまさにそれ)
+  - **検証**: 各段で `dotnet build` 0 errors / `dotnet test` 1313 合格を維持する
+
 - **Stage H (19) 完了: 本丸に着手 — instance 解決を契約化 / 残る阻害要因を cache key 1 点に特定** (ビルド 0 errors、テスト 1313 合格)
   - ユーザ指示: `進めて`
   - **今回の成果: 2 つの読み手を契約化 (editor 側、挙動は不変)**
