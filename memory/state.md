@@ -30,15 +30,19 @@
     | `ParseInstanceItem` (新設) | インスタンスノードを**自分自身として** parse (parameter override 適用) し `ParsedResult` を埋める |
     | `InMemoryFile.ParsedResult` | `ParsedDocument` を返す override にし、**parse 結果を 1 つに保つ** |
     | `InMemoryProject.GetFileForRelativePath` (新設) | 相対パス → `InMemoryFile` (ノードが buffer を引くため) |
-    | `InMemoryFile.TextGeneration` (新設) | テキスト差し替えのたびに増える世代番号 |
-    | `InMemorySystemVerilogCore.instanceParseGeneration` | ノードが「どの世代のソースから parse したか」を弱参照で保持 |
+    | `InMemoryFile.DocumentVersion` | バッファの版 = **クライアントの `didChange` version** |
+    | `InMemorySystemVerilogCore.instanceParseVersion` | ノードが「どの版のソースから parse したか」を弱参照で保持 |
     | `Server/InMemoryTreeNode.cs` | **削除** (455 行) |
     | csproj | 入れ子複製の `Compile Remove` を削除 (複製自体を消したため) |
   - **★ 実測で確定した落とし穴 (再発防止)**
-    1. **document version は陳腐化判定に使えない**: `SetText` が `new InMemoryCodeDocument(text)` で
-       document を作り直すため **version が 0 に戻る**。依存モジュールを編集しても
-       「version が同じ = 変化なし」に見え、古いインスタンス一覧が残った (テスト 1 件が失敗)。
-       → ホスト側の `TextGeneration` で判定する方式にした
+    1. **document version が「作り直しで 1 に戻る」のが原因だった (ユーザ指摘で解決)**:
+       当初 `SetText` が `new InMemoryCodeDocument(text)` で document を作り直すため version が
+       リセットされ、「version が同じ = 変化なし」に見えていた。これを回避するために
+       ホスト独自の世代カウンタ (`TextGeneration`) を足したが、**ユーザ指摘のとおり
+       LSP が受け取った version を document に反映すれば済む話**だった。
+       → `didOpen` / `didChange` の `version` を `InMemoryCodeDocument(text, version)` に渡し、
+         `SetText(text)` は**旧バッファの version を引き継ぐ**。世代カウンタは削除
+       (教訓: 状態を増やす前に「渡されている値を捨てていないか」を確認する)
     2. **未解決 module の子ノードを作らない**: 旧ツリーは作らなかったが新 factory は作っていたため
        「展開しても空」の矢印が出た (`InstanceOfUndefinedModule_IsNotExpandable`)。
        → `TryResolve` が null なら `CreateInstance` が null を返す
@@ -54,6 +58,8 @@
   - **検証**: `SystemVerilogLanguageServer` / `SystemVerilogCore` / `CodeEditor2VerilogPlugin` /
     `RtlEditor2.Desktop` すべて 0 errors / `dotnet test` **1313 合格 / 0 失敗** /
     `WorkspaceHierarchyTests` 46 合格
+  - **コミット**: SystemVerilogCore `f954a4b` / SystemVerilogLanguageServer `3a8d6c9` `2be995a` /
+    メイン (submodule pointer + state.md)
   - **残る LSP の `pluginVerilog` 依存 (実測、`Server/` 内)**: 3 系統
     | 系統 | 箇所 | 除去に必要なこと |
     |---|---|---|
