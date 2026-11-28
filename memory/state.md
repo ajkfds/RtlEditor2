@@ -3,6 +3,46 @@
 
 ## 進行中タスク (最新)
 
+- **Stage L: インスタンス登録を契約化 (`IVerilogInstanceRecorder`) — 完了** (ビルド 0 errors、テスト 1313 合格)
+  - ユーザ指示: `つづけて` (Stage K の Next「インスタンス検索の契約化」)
+  - **狙い**: parser が `word.RootParsedDocument.File?.ChildItems?.AddOrUpdate(...)` と
+    **呼び出し側ファイルの子リストへ直接書いていた**ため、ホストの item ツリーが
+    「その buffer のもの」でない場合 (LSP はツリーをプロジェクトに持つ) に記録先がずれていた
+  - **新契約 `Documents/IVerilogInstanceRecorder`**
+    | メンバ | 役割 |
+    |---|---|
+    | `RecordInstance(object instance)` | parse したインスタンスノードを**宣言側ファイル**の下に記録する |
+    | `FindRecordedInstance(string name)` | 記録済みインスタンスの parse 結果を名前で返す (読み取り側) |
+    - 「何を記録するか」を契約にし、**どこに置くかはホストが決める**形にした
+  - **実装**
+    | ホスト | 実装 |
+    |---|---|
+    | editor (`IVerilogRelatedFile`) | `Items.AddOrUpdate` (従来と同じ場所)。読み取りは `VerilogParsedResult` |
+    | LSP (`InMemoryFile`) | 自分の item の `Items` に置く (ツリーはプロジェクト側にある) |
+  - **parser (`ModuleInstantiation`)**: `ChildItems` 直接書き込みを
+    `(baseFile as IVerilogInstanceRecorder)?.RecordInstance(instanceNode)` に置換
+  - **実測 (成果)**
+    | 計測 | 前 | 後 |
+    |---|---|---|
+    | parser が `ChildItems` を直接書く箇所 | 1 | **0** |
+    | インスタンス登録の契約 | なし | **`IVerilogInstanceRecorder`** |
+  - **検証**: `SystemVerilogCore` / `CodeEditor2VerilogPlugin` / `SystemVerilogLanguageServer` /
+    `RtlEditor2.Desktop` すべて 0 errors / `dotnet test` **1313 合格 / 0 失敗**
+  - **コミット**: SystemVerilogCore `8e793b2` / CodeEditor2VerilogPlugin `2151934` / メイン (submodule pointer + state.md)
+  - **★ 次の段 (parse の file 引数を `this` にする) は今回も失敗した (実測・記録)**
+    - `ParseSystemVerilogAsync(text, this, ...)` に変えると **2 件失敗**
+      (`IncludeInsideModuleBody_Resolves` / `SimulationSetupEntry_IsOfferedAndListsTheFiles`)
+    - さらに `InMemoryFile` の契約メンバを plugin ファイルへの委譲から自己完結に変えたところ
+      **大量に失敗**した (`WordScanner.ProjectProperty` が throw)。
+      `ProjectSettings` を `ProjectOwner?.Settings` に変えたのが原因 (plugin 側の
+      `ProjectProperty` が `ProjectProperties[StaticID]` を要求する)
+    - **判断**: これらは「LSP が plugin item tree を持たない」設計に踏み込む作業で、
+      影響範囲が大きい。**契約化 (本 Stage) までを確定**し、LSP 側の変更はすべて撤回した
+    - **Next (要設計判断)**: `InMemoryFile` を plugin ファイル委譲から自己完結にするには、
+      1. `ProjectSettings` を plugin `ProjectProperty` に依存させない (名前空間の契約化)
+      2. `CreateVerilogDocumentParser` / `AcceptVerilogParsedDocumentAsync` も自己完結にする
+      の 2 点が必要。段階を分けて 1 つずつ実測すること
+
 - **Stage K 完了: `CreateInstanceItem` の痕跡 (死んだ分岐) を削除 / parse と item 登録を分離** (ビルド 0 errors、テスト 1313 合格)
   - ユーザ指示: `CreateInstanceItem 依存の除去 の手法について検討して報告して` → 報告後に `Aを実施して`
   - **★ 着手前の実測: `CreateInstanceItem` は既に存在しなかった** (state.md の Next が古かった)
