@@ -3,6 +3,61 @@
 
 ## 進行中タスク (最新)
 
+- **Stage K 完了: `CreateInstanceItem` の痕跡 (死んだ分岐) を削除 / parse と item 登録を分離** (ビルド 0 errors、テスト 1313 合格)
+  - ユーザ指示: `CreateInstanceItem 依存の除去 の手法について検討して報告して` → 報告後に `Aを実施して`
+  - **★ 着手前の実測: `CreateInstanceItem` は既に存在しなかった** (state.md の Next が古かった)
+    | 対象 | `git grep CreateInstanceItem` |
+    |---|---|
+    | SystemVerilogCore | **0 件** |
+    | CodeEditor2VerilogPlugin | **0 件** |
+    | SystemVerilogLanguageServer | **コメント 3 件のみ** |
+    - parser 自身が `VerilogInstanceItem` を item ツリーへ登録する形に置き換わっていた
+  - **★ 代わりに見つかった実害: `ModuleInstantiation.ParseAsync` の到達不能分岐**
+    ```csharp
+    IVerilogInstanceSource? instance = (IVerilogInstanceSource?)null;   // 常に null
+    var baseParser = instance?.CreateVerilogDocumentParser(...);
+    if (instance != null && baseParser != null) { ... }   // 決して実行されない
+    else { /* 実際の処理 */ }
+    ```
+    - `IVerilogInstanceSource` の参照は**この 2 行だけ**(実装者・利用者ゼロ)
+    - さらに `else` 側の `if (instanceParsed != null)` の中に **ノード登録**があったため、
+      **parse が失敗するとインスタンスが item ツリーに載らない**
+  - **実施 (案 A)**
+    | 変更 | 内容 |
+    |---|---|
+    | 死んだ分岐を削除 | 到達不能な `if (instance != null && baseParser != null)` アームを撤去 (約 20 行) |
+    | `IVerilogInstanceSource.cs` | **削除** (契約ごと) |
+    | `VerilogModuleInstance` (editor) | 実装宣言を削除 (実装者ゼロになったため) |
+    | **parse と登録の分離** | ノード登録を `if (instanceParsed != null)` の**外へ**移動。parse が失敗しても名前引き (`FindInstanceItem` / simulation setup) が解決でき、展開時に `ParsedResult == null` を見て再 parse する既存経路と整合 |
+  - **実測 (成果)**
+    | 計測 | 前 | 後 |
+    |---|---|---|
+    | `ModuleInstantiation.cs` の当該領域 | 111 行 | **約 55 行** |
+    | `IVerilogInstanceSource` の参照 | 2 (到達不能) | **0** |
+    | 変更行数 | — | +62 / **-146** |
+  - **★ 次の段 (parse の file 引数を `this` にする) は実測して 3 件失敗したので撤回 (記録)**
+    - `ParseSystemVerilogAsync(text, this, ...)` に変えると失敗する 3 件:
+      | 失敗 | 症状 |
+      |---|---|
+      | `IncludeInsideModuleBody_Resolves` | module 本体の `` `include `` が解決しない (`illegal file` / `unsupported macro call`) |
+      | `SimulationSetupEntry_IsOfferedAndListsTheFiles` | `files (1)` で `leaf.sv` 欠落 |
+      | `HierarchyNodes_CarryPresentationMetadata` | インスタンスノードの位置が null |
+    - **原因**: parser は parse したインスタンスを **呼び出したファイル** の `ChildItems` に登録し、
+      読み手は **宣言側ファイルの item ツリー** から名前引きする。ホスト自身を渡すと
+      `word.RootParsedDocument.Project.Items.FindByRelativePath(...)` の経路が変わり、
+      宣言ファイル側にノードが載らない
+    - **結論**: この 1 点は「名前引きを契約へ移す」作業が前提。`CreateInstanceItem` の除去ではなく、
+      **インスタンス検索の契約化**が次の本丸 (state.md 旧記録の「同一インスタンス性」問題と同根)
+  - **検証**: `SystemVerilogCore` / `CodeEditor2VerilogPlugin` / `SystemVerilogLanguageServer` /
+    `RtlEditor2.Desktop` すべて 0 errors / `dotnet test` **1313 合格 / 0 失敗** /
+    `--filter FullyQualifiedName~ParameterOverride` **5 合格** / `WorkspaceHierarchyTests` **46 合格**
+  - **コミット**: SystemVerilogCore `488590c` / CodeEditor2VerilogPlugin `710e3fc` / メイン (submodule pointer + state.md)
+  - **Next**
+    1. **インスタンス検索の契約化**: `word.RootParsedDocument.File?.ChildItems` への登録と、
+       名前引き (`FindInstanceItem`) を同じ契約に寄せる。これが済むと parse の file 引数を
+       `this` にでき、`CreateVerilogFile` / `_verilogFile` / `_pluginItems` がまとめて外れる
+    2. 残る `pluginVerilog` 依存は `SimulationSetup` (6 箇所) のみ
+
 - **Stage J 完了: LSP が `SystemVerilogCore` の `VerilogItem` ツリーを直接見る構成へ移行 (第 2 のツリーを削除)** (ビルド 0 errors、テスト 1313 合格)
   - ユーザ指示 (設計方針・確定):
     > SystemVerilogCoreのVerilogItem Treeで一番基盤となるデータを保持。VerilogTreeUpdater / VerilogItemFactory はそのupdator/ factoryと推測。これは構築中のメイン実装と推測。消さないこと。
