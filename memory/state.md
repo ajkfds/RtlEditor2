@@ -143,13 +143,30 @@
     - `InMemoryFile` は `_pluginItems` とは**別のツリー**（基底 `Items`）にいるため、
       include 解決のキーで引けない
     - **したがって `_pluginItems` の削除が先**。`this` を渡すのはその後
-  - **Next (D' の残り)**
+  - **段階 D'-3 完了: ツリー契約を実ツリーへ** (ビルド 0 errors、テスト 1313 合格)
+    - `ChildItems` と `IVerilogItem.Items` が `null` を返していたのを **基底 `Items`** に変更
+    - 根拠: ツリーは SystemVerilogCore のものになり、ファイルはそのノード。`null` を返すと
+      parser が `IVerilogInstanceRecorder` で書くインスタンス記録が**黙って捨てられる**
+    - **実測**: 285 (adapter) + 1028 (parser) とも合格。`null` に依存していた箇所は無かった
+  - **★ D'-2 (plugin item tree の廃止) は単独では成立しない (実測)**
+    - `RegisterPluginItem` から plugin 部分 (`GetOrCreatePluginItem` / `SetPluginItemText`) を外すと
+      **15 件失敗**（include 3 / instance 系 8 / fileClassify 3 / presentation metadata 1）
+    - 原因: parse の file 引数がまだ plugin ファイルなので、**plugin item が無いと parse 結果の置き場所が無い**
+    - **順序の確定**: D'-2 は **D'-4 (parse の file 引数を `this` に) と同時**でなければならない。
+      片方だけでは必ず壊れる
+  - **★ D'-4 の阻害要因をさらに特定 (実測)**: `ChildItems` を実ツリーにしても 3 件は変わらない
+    - `WordScanner.diveIntoIncludeFile` が
+      1. `wordPointer.VerilogFile` から `rootFile` を得る
+      2. `project.IncludeFileFactory` から factory を得て include を生成
+      3. プロジェクトの item ツリーで対象を解決
+    - `this` を渡すと、この 3 経路のうち **item ツリー経由の解決**が plugin item 前提のまま
+  - **Next (D' の残り・順序を確定)**
     | 段 | 内容 | 前提 |
     |---|---|---|
-    | **D'-2** | `RegisterPluginItem` / `_pluginItems` / `GetOrCreatePluginItem` を廃し、`InMemoryFile`（`VerilogItem`）を唯一のツリーにする | `ResolveIncludeSourceFile` と `VerilogIncludeFileFactory` は既に `_files` ベース |
-    | **D'-3** | `ChildItems` / `Items` が `null` を返している箇所を実ツリーへ | D'-2 の後 |
-    | **D'-4** | parse の file 引数を `this` に | D'-2 / D'-3 の後 |
-    | **D'-5** | `CreateVerilogFile` / `_verilogFile` / `GetPluginVerilogFileForParse` 削除 | D'-4 の後 |
+    | **D'-4a** | `WordScanner` の include 解決を「item ツリー」から「`IVerilogProject.Items` + `IncludeFileFactory`」へ寄せる（plugin item 非依存に） | これが D'-2/D'-4 の共通前提 |
+    | **D'-4b** | parse の file 引数を `this` に | D'-4a の後 |
+    | **D'-2** | `_pluginItems` / `GetOrCreatePluginItem` / `SetPluginItemText` 削除 | **D'-4b と同時**に行う |
+    | **D'-5** | `CreateVerilogFile` / `_verilogFile` / `GetPluginVerilogFileForParse` 削除 | D'-2 の後 |
 
 - **Stage L: インスタンス登録を契約化 (`IVerilogInstanceRecorder`) — 完了** (ビルド 0 errors、テスト 1313 合格)
   - ユーザ指示: `つづけて` (Stage K の Next「インスタンス検索の契約化」)
