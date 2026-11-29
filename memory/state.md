@@ -86,6 +86,38 @@
 
 ## 進行中タスク (最新)
 
+- **Stage N: `SimulationSetup` を SystemVerilogCore へ移設中** (ビルド 0 errors、テスト 1313 合格)
+  - ユーザ指示: `はい。全てSimulationSetupは全てSysytemVerilogCore下に移して`
+  - **着手前の実測 (規模)**
+    | 対象 | 行数 | 主要な依存 |
+    |---|---|---|
+    | `Data/SimulationSetup.cs` | **1,294** | `IVerilogRelatedFile`(約 40) / `CodeEditor2.Data.Project`(約 10) / `Controller.AppendLog` + `Avalonia.Media.Colors`(7) / `Global.Projects`(3) / `ProjectProperty` |
+    | `Data/ClassFileOrderResolver.cs` | **451** | `IVerilogRelatedFile`(約 30) / `ProjectProperty` |
+    | 計 | **1,745 行** | |
+  - **完了: データ層への移設 (第 1 段)** (`SystemVerilogCore/Data/SimulationSetup.cs` 新規)
+    - **収集した情報を契約型で持つ**形にした: `Files` / `IncludeFiles` / `ImportFiles` / `ClassFiles` /
+      `RequiredForwardDeclarations` をすべて **`IVerilogSourceFile`** に
+      （`IVerilogRelatedFile` = エディタ型を排除）
+    - `Project` / `ProjectSetups` / `ExternalProjectReferences` を **`IVerilogProject`** に
+    - `GetAllFiles()` / `GetAllIncludePaths()` / `GetAbsolutePath()` を移設
+    - **新契約**: `IVerilogProject.GetAbsolutePath(relativePath)` を追加
+      （コンパイル一覧はプロジェクトを跨ぐので、各ファイルを**所有プロジェクト**で解決する）
+  - **検証**: `SystemVerilogCore` / `RtlEditor2.Desktop` 0 errors / `dotnet test` **1313 合格 / 0 失敗**
+  - **コミット**: SystemVerilogCore `5971d25` / メイン (submodule pointer + state.md)
+  - **★ 残り (第 2 段以降) — 実測で確認した阻害要因**
+    | 残作業 | 内容 | 阻害要因 |
+    |---|---|---|
+    | `searchHier` / `searchNameSpace` の移設 (約 600 行) | instance を辿ってファイルを集める本体 | `file.ProjectProperty`(plugin 具象) / `Global.Projects` / `Controller.AppendLog` |
+    | `ClassFileOrderResolver` の移設 (451 行) | クラス依存順の整列 + `typedef class` 前方宣言 | `IVerilogRelatedFile`(約 30) / `ProjectProperty` |
+    | `Create` / `CreateAsync` の移設 | エントリポイント | `pluginVerilog.Data.VerilogFile` / `Tool.ParseHierarchy` |
+    | エディタ側の委譲化 | `Data.SimulationSetup` を薄いラッパに | 上記すべての後 |
+  - **移設先の設計方針 (この段で確定)**
+    1. **ログは `IVerilogDiagnosticLog`**（`IVerilogProject.Log`）経由にする。`Controller.AppendLog` は使わない
+    2. **プロジェクト解決は `IVerilogProject.ResolveProject(name)`** 経由にする。`Global.Projects` は使わない
+    3. **設定は `IVerilogParserSettings`** 経由にする。`ProjectProperty` 具象は使わない
+    4. **ファイルは `IVerilogSourceFile`**。instance の展開は `GetSourceFile` 相当を契約で
+  - **Next**: 上記 1〜4 を適用しながら `searchHier` 群を移設する（各段でビルド + 全テスト + コミット）
+
 - **Stage M: 委譲先を SystemVerilogCore へ (段階 A' / B' 完了 — buffer)** (ビルド 0 errors、テスト 1313 合格)
   - ユーザ指示: `委譲先はSystemVerilogCoreであるべきでは？` → `1で進めて。 D'まで。`
   - **★ 問題の本質 (実測)**: `InMemoryFile` は 9 契約・17 メンバのうち **12 メンバを
