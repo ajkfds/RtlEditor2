@@ -86,6 +86,51 @@
 
 ## 進行中タスク (最新)
 
+- **Stage M: 委譲先を SystemVerilogCore へ (段階 A' / B' 完了 — buffer)** (ビルド 0 errors、テスト 1313 合格)
+  - ユーザ指示: `委譲先はSystemVerilogCoreであるべきでは？` → `1で進めて。 D'まで。`
+  - **★ 問題の本質 (実測)**: `InMemoryFile` は 9 契約・17 メンバのうち **12 メンバを
+    `ParseFile`（= `pluginVerilog.Data.VerilogFile`）へ委譲**していた。つまり
+    **LSP がエディタ型に委譲**しており、方針「LSP は自前でデータ保持せず SystemVerilogCore から取得」に反していた
+    ```
+    InMemoryFile (LSP) → pluginVerilog.Data.VerilogFile → CodeEditor2.Data.TextFile → Avalonia
+    ```
+    - しかも `InMemoryFile` 自身が `_codeDocument` / `_parsedDocument` を**持っている**のに、
+      契約経由では**別オブジェクト**のものを返していた (移行が途中で止まっていた)
+  - **段階 A' 完了: `Documents/EditableTextDocument` を新設** (SystemVerilogCore)
+    - `PlainTextDocument` は「使い捨て」前提 (write が no-op) なので、**ホストが所有する buffer** には使えない
+    - 色 (`VerilogColorSpan`) / fold (`VerilogFoldRegion`) / version を保持する**可変 buffer** を
+      SystemVerilogCore に置いた。`IVerilogTextDocument` と `ISystemVerilogCodeDocument` の**両方**を実装
+    - `file` 所有者を受け取るコンストラクタ (診断が捨てられないように)
+  - **段階 B' (buffer 部分) 完了: LSP の `InMemoryCodeDocument` (182 行) を削除**
+    | 変更 | 内容 |
+    |---|---|
+    | `_codeDocument` の型 | `ISystemVerilogCodeDocument` → **`EditableTextDocument`** |
+    | `CodeDocument` | 具象型で公開 (呼び出し側がキャスト不要) + `ISystemVerilogFile.CodeDocument` を明示的実装 |
+    | `(InMemoryCodeDocument)CodeDocument).GetText()` 3 箇所 | `_codeDocument.GetText()` |
+  - **実測 (成果)**
+    | 計測 | 前 | 後 |
+    |---|---|---|
+    | LSP の buffer 実装 | **自前 (182 行)** | **0 (SystemVerilogCore の型)** |
+    | 変更行数 | — | +8 / **-188** |
+  - **検証**: `SystemVerilogCore` / `SystemVerilogLanguageServer` 0 errors /
+    `dotnet test` **1313 合格 / 0 失敗**
+  - **コミット**: SystemVerilogCore `ac58288` / SystemVerilogLanguageServer `22c73ed` / メイン (submodule pointer + state.md)
+  - **★ 作業上の注意 (今回踏んだ罠)**
+    1. **一時ツールでファイルを行削除すると改行コードが変わる**: `File.WriteAllLines` は CRLF を
+       正規化するため、1 行の削除が **8808 行の差分**になった。`ReadAllBytes` + `'\n'` 分割で
+       **元の改行を保持**すること (`_tmp_cut` を修正して解決)
+    2. **`git checkout HEAD~1 -- <file>` は参照側の修正も戻す**: 削除範囲を間違えて戻した際、
+       型変更も一緒に戻り 5 エラーになった。**戻したら修正を再適用**する
+    3. **`replace_in_file` が複数行で一致しないことがある**: 単一行なら効く。効かない場合は
+       一時ツールで置換する (引数にスペースを含む文字列はシェルで分割されるので注意)
+  - **Next (段階 B' の残り → C' → D')**
+    | 段 | 内容 | 対象 |
+    |---|---|---|
+    | **B'-2** | parse 結果 / インスタンス表の委譲を自分へ | `VerilogParsedResult` / `GetInstancedParsedDocument` / `SetVerilogParsedResult` / `RegisterInstanceParsedDocument` / `ClearInstanceParsedDocuments` |
+    | **B'-3** | `FileRelativePath` を自分で導出 (キー整合に注意) | `FileRelativePath` |
+    | **C'** | `ProjectSettings` を plugin `ProjectProperty` から切り離す (**本丸**) | 名前空間を契約へ |
+    | **D'** | `_pluginItems` / `CreateVerilogFile` 削除 | plugin item tree 廃止 |
+
 - **Stage L: インスタンス登録を契約化 (`IVerilogInstanceRecorder`) — 完了** (ビルド 0 errors、テスト 1313 合格)
   - ユーザ指示: `つづけて` (Stage K の Next「インスタンス検索の契約化」)
   - **狙い**: parser が `word.RootParsedDocument.File?.ChildItems?.AddOrUpdate(...)` と
