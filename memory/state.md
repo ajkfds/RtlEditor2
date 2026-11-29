@@ -164,13 +164,32 @@
       「override が効いているか」が本質。item tree は SystemVerilogCore のものになった)
     - **検証**: `SystemVerilogLanguageServer` / `RtlEditor2.Desktop` 0 errors /
       `dotnet test` **1313 合格 / 0 失敗**
+  - **★ `/* ... */` ブロックコメントが最初の行しか着色されない → 修正完了** (ビルド 0 errors、テスト **1314 合格 / 0 失敗**、publish 更新)
+    - ユーザ報告: `vscode extensionは動作していますが、/* ... */による複数line commentが最初の行しか色がついてません`
+    - **原因 (`HandleSemanticTokens` が複数行トークンを最初の行に切り詰めていた)**:
+      パーサは `/* ... */` を **1 つの Comment スパン**として正しく出力している (エディタは `SetColorAt` を 1 回呼ぶだけ)。
+      しかし LSP の semantic token は **「開始位置 + 長さ」** しか持てず、改行を跨ぐ長さは表現できない。
+      エンコーダが `endLine != startLine` のとき `endChar = GetLineLength(startLine)` としていたため、
+      **2 行目以降の色が丸ごと落ちていた** (コード上も「multi-line tokens are clamped to their first line (LSP limitation)」と
+      コメントされていた = 既知の未対応だった)
+    - **修正**: 複数行トークンを **1 行につき 1 トークンへ分割**する。断片は互いに接している
+      (先頭はトークン開始位置から、末尾はトークン終了位置まで、中間は行全体) ので色は連続し、
+      ストリームは「昇順・非重複」のまま = VS Code が要求する 2 条件を満たす
+      - **新規 `Server/LspHandler.SemanticTokens.cs`**: `BuildSemanticTokenData(tokens, document, rangeStartLine, rangeEndLine)`
+        に相対エンコードを集約 (分割 + 行範囲フィルタ + delta 計算)
+      - `HandleSemanticTokens` (full) / `HandleSemanticTokensRange` の**重複実装 2 つを 1 つに統合**
+    - **実測 (回帰テストが症状そのものを再現)**: 新規
+      `WorkspaceHierarchyTests.SemanticTokens_ColourEveryLineOfABlockComment`。
+      修正を stash で戻すと
+      `block comment line 2 has no colour: ' * multi-line block comment' (tokens per line: 1,0,0,0,2,1,0)`
+      で失敗 (1 行目だけ 1 トークン = 報告された症状と完全一致)。修正後は 4 行すべてにトークンが付く
+    - **検証**: `SystemVerilogLanguageServer` 0 errors / `dotnet test` **1314 合格 / 0 失敗** /
+      publish 更新 + `--selftest` 正常
     - **Next (残り)**
       | 段 | 内容 | 備考 |
       |---|---|---|
       | エディタ最終 | `Data.Item` / `NavigateNode` の委譲化 | 後回し (方針どおり) |
-      | 実機確認 | VS Code で include / 階層展開 / instance クリック / simulation setup | 下記の注意参照 |
-    - **★ 注意 (publish 必須)**: C# を変更したので `update-server.bat` で同梱サーバを更新しないと
-      VS Code 側の挙動は変わらない (`RtlEditorVscodeExtension/server/` は .gitignore 対象)
+      | 実機確認 | VS Code で **ブロックコメントの複数行着色** / include / 階層展開 / instance クリック / simulation setup | Reload Window のみ (publish 済み) |
 
 - **Stage M: 委譲先を SystemVerilogCore へ (段階 A' / B' 完了 — buffer)** (ビルド 0 errors、テスト 1313 合格)
   - ユーザ指示: `委譲先はSystemVerilogCoreであるべきでは？` → `1で進めて。 D'まで。`

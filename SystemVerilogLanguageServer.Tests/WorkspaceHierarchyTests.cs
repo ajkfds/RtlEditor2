@@ -826,6 +826,69 @@ public class WorkspaceHierarchyTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// A <c>/* ... */</c> block comment must colour EVERY line it covers, not
+    /// just the first one.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The parser paints a block comment as ONE span (the editor calls
+    /// <c>SetColorAt</c> once for the whole <c>/* ... */</c> range). An LSP
+    /// semantic token carries a start position plus a LENGTH, so a span that
+    /// crosses a line terminator cannot be expressed at all - and the encoder
+    /// used to clamp it to its first line, which left the rest of the comment
+    /// uncoloured (reported as "only the first line of a block comment is
+    /// coloured" in VS Code).
+    /// </para>
+    /// <para>
+    /// The span is split into one token per line here, so the pieces abut and
+    /// the colour is continuous.
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void SemanticTokens_ColourEveryLineOfABlockComment()
+    {
+        string text =
+            "/*\n" +
+            " * multi-line block comment\n" +
+            " * second line of the body\n" +
+            " */\n" +
+            "module top;\n" +
+            "endmodule\n";
+        string path = Path.Combine(_root, "block_comment.sv");
+        File.WriteAllText(path, text);
+        string uri = new Uri(path).AbsoluteUri;
+
+        LspHandler handler = CreateInitializedHandler();
+        SendNotification(handler, "textDocument/didOpen", new
+        {
+            textDocument = new { uri, languageId = "systemverilog", version = 1, text },
+        });
+
+        using JsonDocument request = JsonDocument.Parse(JsonSerializer.Serialize(new { textDocument = new { uri } }));
+        handler.TryHandleRequest("textDocument/semanticTokens/full", request.RootElement, default, out object? result);
+        JsonElement data = JsonDocument.Parse(JsonSerializer.Serialize(result))
+            .RootElement.GetProperty("data");
+
+        // count the tokens that start on each 0-based line
+        string[] lines = text.Split('\n');
+        int[] perLine = new int[lines.Length];
+        int line = 0;
+        for (int i = 0; i + 4 < data.GetArrayLength(); i += 5)
+        {
+            line += data[i].GetInt32();
+            if (line < perLine.Length) perLine[line]++;
+        }
+
+        // every line of the comment (0..3) must carry a token
+        for (int i = 0; i <= 3; i++)
+        {
+            Assert.True(perLine[i] > 0,
+                $"block comment line {i + 1} has no colour: '{lines[i]}' " +
+                $"(tokens per line: {string.Join(",", perLine)})");
+        }
+    }
+
     [Fact]
     public void SemanticTokens_NoDuplicateOrOverlappingTokens()
     {
