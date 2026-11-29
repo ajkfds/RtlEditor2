@@ -216,13 +216,38 @@
       `dotnet test` **1314 合格 / 0 失敗**
     - **★ 未検証 (実機確認が必要)**: エディタの NavigatePanel で階層が従来どおり出ること。
       `VerilogFile` だけを移行した段階なので、**instance 配下はまだ `VerilogCommon.Updater`** が担当している
+  - **★ R-3' (第 2 段) 完了: `UpdateAsync` 6 箇所を共通ミラーへ / `VerilogCommon.Updater` 削除** (ビルド 0 errors、テスト 1314 合格)
+    - **新規 `Data/VerilogCommon/VerilogTreeMirror.cs`**: 射影の実装を 1 箇所に集約
+      `UpdateAsync(owner, node, project, semaphore, createEditorItem, linkNode)`
+      - 中身: `node.ParsedResult = owner.ParsedDocument` → `VerilogTreeUpdater.Update(node, VerilogItemFactory, buildingBlockName)`
+        → `node.Items` を `owner.Items` へ射影 (名前一致で既存 item を保持)
+      - `ParseInstanceNode` (instance を「それ自身」として parse) もここへ集約
+    - **新規 `Data/VerilogCommon/InstanceTreeMirror.cs`**: instance 用の薄いラッパ
+      `UpdateAsync(InstanceTextFile item)`。子の生成と node の link を担う
+    - **`InstanceTextFile`**: `VerilogItem` 参照 / `SetVerilogItem` / `ItemUpdateSemaphore` を新設
+      (4 型すべてが継承するので 1 箇所で済む)
+    - **`UpdateAsync` 6 箇所を差し替え**
+      | 型 | 変更 |
+      |---|---|
+      | `VerilogFile` | `MirrorVerilogTreeAsync` (共通ヘルパ経由) |
+      | `VerilogModuleInstance` | `InstanceTreeMirror.UpdateAsync(this)` |
+      | `InterfaceInstance` | 同上 |
+      | `ImportedPackage` | 同上 |
+      | `VerilogHeaderFile` | `VerilogItem` 参照 + `VerilogTreeMirror` 直呼び (ファイルなので) |
+      | `VerilogHeaderInstance` | 親 `VerilogFile.UpdateAsync()` へ委譲 (子は親ファイルの一覧に入る) |
+    - **★ 削除 (参照元ゼロを実測してから)**
+      | ファイル | 理由 |
+      |---|---|
+      | `Data/VerilogCommon/Updater.cs` | 呼び出し元 6 → **0** |
+      | `Data/VerilogCommon/EditorTreeNodeFactory.cs` | `VerilogItemFactory` に置き換わり参照元 **0** |
+    - **検証**: `CodeEditor2VerilogPlugin` / `RtlEditor2.Desktop` 0 errors / `dotnet test` **1314 合格 / 0 失敗**
+    - **★ 未検証 (実機確認が必要)**: エディタの NavigatePanel の階層表示・クリック・パラメータ上書き
   - **R-3' の残り (次に着手)**
     | 項目 | 内容 |
     |---|---|
-    | `UpdateAsync` 残り 5 箇所 | `VerilogModuleInstance` L413 / `InterfaceInstance` L339 / `ImportedPackage` L285 / `VerilogHeaderFile` L170 / `VerilogHeaderInstance` L482 を `MirrorVerilogTreeAsync` 相当に |
+    | `parseDownwardAsync` | `verilogFile.Items` (Item) → `VerilogItem.Items` へ (**R-2**) |
     | `PostParseAsync` のオーバーロード | `VerilogItem` を受ける版を追加 (呼び出し元 3 箇所を `VerilogItem` へ) |
-    | `parseDownwardAsync` | `verilogFile.Items` (Item) → `VerilogItem.Items` へ |
-    | `VerilogCommon.Updater` | 全 6 箇所が移行できたら削除 |
+    | 実機確認 | NavigatePanel の階層 / クリック / override |
   - **R-2 の残り (R-3 の後)**
     | 項目 | 内容 |
     |---|---|
