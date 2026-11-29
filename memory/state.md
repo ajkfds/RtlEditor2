@@ -123,13 +123,33 @@
        型変更も一緒に戻り 5 エラーになった。**戻したら修正を再適用**する
     3. **`replace_in_file` が複数行で一致しないことがある**: 単一行なら効く。効かない場合は
        一時ツールで置換する (引数にスペースを含む文字列はシェルで分割されるので注意)
-  - **Next (段階 B' の残り → C' → D')**
-    | 段 | 内容 | 対象 |
+  - **段階 B'-2 / B'-3 / C' 完了 (委譲 12 → 1)**
+    | 段 | 内容 | 実測 |
     |---|---|---|
-    | **B'-2** | parse 結果 / インスタンス表の委譲を自分へ | `VerilogParsedResult` / `GetInstancedParsedDocument` / `SetVerilogParsedResult` / `RegisterInstanceParsedDocument` / `ClearInstanceParsedDocuments` |
-    | **B'-3** | `FileRelativePath` を自分で導出 (キー整合に注意) | `FileRelativePath` |
-    | **C'** | `ProjectSettings` を plugin `ProjectProperty` から切り離す (**本丸**) | 名前空間を契約へ |
-    | **D'** | `_pluginItems` / `CreateVerilogFile` 削除 | plugin item tree 廃止 |
+    | **B'-2** | parse 結果 / インスタンス表を自分へ | `SetVerilogParsedResult` / `VerilogParsedResult` / `GetInstancedParsedDocument` / `RegisterInstanceParsedDocument` / `ClearInstanceParsedDocuments` + `VerilogTextDocument` / `...Version` を**自前の表**へ |
+    | **B'-3** | `FileRelativePath` を自分で導出 | `ProjectOwner?.GetProjectRelativePath(AbsolutePath) ?? Id` (`IVerilogDocumentFile.RelativePath` と同一規則) |
+    | **C'** | `ProjectSettings` を plugin から切り離す | `(ProjectOwner as IVerilogProject)?.Settings` |
+    | **D' (部分)** | `PrepareVerilogTextDocument` / `CreateVerilogDocumentParser` / `AcceptVerilogParsedDocumentAsync` / `VerilogProject` を自己完結。**`ParseFile` を削除** | `VerilogParser` に `IVerilogDocumentParser` を実装させ、ホストが自分で parse を回せるようにした |
+    - **実測**: `ParseFile` 参照 **12 → 0** (定義ごと削除)
+  - **★ C' の罠 (実測・重要)**: `InMemoryProject.Settings` は **明示的インターフェース実装**なので、
+    `ProjectOwner.Settings` と書くと**基底クラスの自動プロパティ**（未設定＝null）に束縛される。
+    → 全消費者が「the project has no Verilog property」になり、補完 / snippet の**4 テストが失敗**。
+    **`(ProjectOwner as IVerilogProject)?.Settings` とキャストして初めて実装に届く**
+  - **★ D' の核心は未達 (実測で原因を確定)**: `ParseSystemVerilogAsync` の file 引数を `this` にすると
+    **3 件失敗**（`IncludeInsideModuleBody_Resolves` / `SimulationSetupEntry_IsOfferedAndListsTheFiles` /
+    `HierarchyNodes_CarryPresentationMetadata`）
+    - **原因は「parse の file 同一性」ではなく「ツリー」**: module 本体の `` `include `` 解決は
+      **プロジェクトの item ツリー**を辿り、そのノードは `RegisterPluginItem` が作る **plugin item**
+    - `InMemoryFile` は `_pluginItems` とは**別のツリー**（基底 `Items`）にいるため、
+      include 解決のキーで引けない
+    - **したがって `_pluginItems` の削除が先**。`this` を渡すのはその後
+  - **Next (D' の残り)**
+    | 段 | 内容 | 前提 |
+    |---|---|---|
+    | **D'-2** | `RegisterPluginItem` / `_pluginItems` / `GetOrCreatePluginItem` を廃し、`InMemoryFile`（`VerilogItem`）を唯一のツリーにする | `ResolveIncludeSourceFile` と `VerilogIncludeFileFactory` は既に `_files` ベース |
+    | **D'-3** | `ChildItems` / `Items` が `null` を返している箇所を実ツリーへ | D'-2 の後 |
+    | **D'-4** | parse の file 引数を `this` に | D'-2 / D'-3 の後 |
+    | **D'-5** | `CreateVerilogFile` / `_verilogFile` / `GetPluginVerilogFileForParse` 削除 | D'-4 の後 |
 
 - **Stage L: インスタンス登録を契約化 (`IVerilogInstanceRecorder`) — 完了** (ビルド 0 errors、テスト 1313 合格)
   - ユーザ指示: `つづけて` (Stage K の Next「インスタンス検索の契約化」)
