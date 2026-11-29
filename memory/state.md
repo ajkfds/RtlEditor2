@@ -154,12 +154,24 @@
     - 原因: parse の file 引数がまだ plugin ファイルなので、**plugin item が無いと parse 結果の置き場所が無い**
     - **順序の確定**: D'-2 は **D'-4 (parse の file 引数を `this` に) と同時**でなければならない。
       片方だけでは必ず壊れる
-  - **★ D'-4 の阻害要因をさらに特定 (実測)**: `ChildItems` を実ツリーにしても 3 件は変わらない
-    - `WordScanner.diveIntoIncludeFile` が
-      1. `wordPointer.VerilogFile` から `rootFile` を得る
-      2. `project.IncludeFileFactory` から factory を得て include を生成
-      3. プロジェクトの item ツリーで対象を解決
-    - `this` を渡すと、この 3 経路のうち **item ツリー経由の解決**が plugin item 前提のまま
+  - **★ D'-4a 完了: 真因は `VerilogProject` が plugin stub を返していたこと** (実測で確定)
+    - **プローブで判明**: `Create("rtl/defs.svh")` を**単体で呼ぶと成功**するのに、parse 中は
+      `includeFiles` が空 → **`addIncludeFile` が呼ばれてすらいなかった**
+    - **真因**: `IVerilogSourceFile.VerilogProject` が **`ProjectOwner?.PluginProject`**（= `ParserProjectStub`）
+      を返していた。stub は `IncludeFileFactory` を持たないので、
+      `WordScanner.parseInclude` の `project.IncludeFileFactory` が **null** になり、
+      `items` の解決にすら到達しなかった
+    - **修正**: `VerilogProject` を **`ProjectOwner`（`InMemoryProject`）** に変更
+      → `IncludeFileFactory` / `ItemTree` / `Settings` すべてが揃う
+    - **副次修正**: `PrepareVerilogTextDocument` が `SetText` を呼んでいたため、
+      **parse 中に `_parsedDocument = null` で結果を捨てていた**。
+      → buffer をその場で差し替える形に変更（parse 結果を消さない）
+    - **実測**: include 3 件のうち 3 件が解消（`illegal file` が消え `IncludeFiles` に対象が入る）。
+      **残り 2 件**（`SimulationSetupEntry_IsOfferedAndListsTheFiles` /
+      `HierarchyNodes_CarryPresentationMetadata`）は**インスタンス系**で、`this` を渡すと
+      まだ失敗する（`GetPluginVerilogFilePublic` が plugin item を返す経路が残るため）
+  - **★ 判明した順序**: `VerilogProject` の修正は**単独では安全**（`this` を渡さなければ 1313 合格）。
+    `this` を渡すのは**インスタンス経路も plugin item 非依存にしてから**
   - **Next (D' の残り・順序を確定)**
     | 段 | 内容 | 前提 |
     |---|---|---|
