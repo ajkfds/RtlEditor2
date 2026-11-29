@@ -171,12 +171,26 @@
     - したがって「階層探索だけ `VerilogItem` に寄せる」ことは**できない**。
       `VerilogItem` ツリーが存在しないため、**先にツリー自体を `VerilogItem` にする**必要がある
     - **正しい順序: R-1 → R-3 → R-2 → R-4 → R-5 → R-6** (設計書 §「実装中の実測で判明した訂正」)
-  - **R-3 の残り (次に着手)**
+  - **★ さらに実測で判明: R-3 も単独では成立しない (R-4 と不可分)**
+    - `VerilogCommon.Updater` の呼び出し元は **6 箇所**: `VerilogFile` L827 / `VerilogModuleInstance` L413 /
+      `InterfaceInstance` L339 / `ImportedPackage` L285 / `VerilogHeaderFile` L170 / `VerilogHeaderInstance` L482
+    - `VerilogTreeUpdater.Update(VerilogItem, factory, ...)` を呼ぶには **`VerilogItem` の実体**が要る。
+      `TextFile` は `Item` を継承しているため `VerilogItem` を継承できず、
+      **6 箇所すべてにアダプタを用意する**ことになる = **R-4 と同じ規模**
+    - → **R-3 と R-4 を 1 つの段 (R-3') に統合**する
+  - **R-3' の設計方針 (案 A / 案 B、B を推奨)**
+    | 案 | 内容 | 評価 |
+    |---|---|---|
+    | A | `Item.Items` を**廃止**し、ノードが `VerilogItem` を直接読む | 正しいが `FolderNode` / `FileNode` / `Property` / `FindItems` / `SearchFile` が依存。波及最大 |
+    | **B** | `VerilogItem` ツリーを**正**とし、`Item.Items` は**その射影**として維持 | **推奨**。二重管理は残るが UI 側の変更を最小にでき、後から A へ進める |
+    - `Item.Items` の利用元 (実測): `NavigateNodeFactory.GetNode(Item)` / `FolderNode.UpdateAsync` /
+      `ItemPropertyForm` / `ProjectItemTree` / `VerilogCommon.Updater` / `ParseHierarchy`
+  - **R-3' の残り (次に着手)**
     | 項目 | 内容 |
     |---|---|
     | `VerilogFile` 用アダプタ | `VerilogItemFile` を内部に持つアダプタを作る (`TextFile` は `Item` 継承のため `VerilogItem` を継承できない) |
-    | `VerilogFile.UpdateAsync` | `VerilogCommon.Updater` → `VerilogTreeUpdater.Update(アダプタ, factory, null)` に置換 |
-    | `EditorTreeNodeFactory` の作り替え | 「`VerilogItem` → `NavigateNode`」の factory に (現状は `Item` を作っている) |
+    | `UpdateAsync` 6 箇所 | `VerilogCommon.Updater` → `VerilogTreeUpdater.Update(アダプタ, factory, ...)` に置換し、結果を `Item.Items` へ射影 |
+    | `EditorTreeNodeFactory` の作り替え | 「`VerilogItem` → `Item`」の変換に (現状は `Item` を新規生成している) |
     | `PostParseAsync` のオーバーロード | `VerilogItem` を受ける版を追加 (呼び出し元 3 箇所を `VerilogItem` へ) |
   - **R-2 の残り (R-3 の後)**
     | 項目 | 内容 |

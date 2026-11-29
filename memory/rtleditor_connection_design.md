@@ -198,12 +198,43 @@ foreach (var item in items)
 | **R-2** | 階層探索を `VerilogItem` へ | R-3 の後 |
 | **R-4** | instance を `Item` から外す | R-2 の後 |
 
-### 推奨 (訂正後)
+### ★ さらに実測で判明: R-3 も単独では成立しない
 
-**R-3 を先に実施**する。理由:
-- R-3 で「エディタのファイルが `VerilogItem` ツリーを持つ」形にすれば、R-2 は自然に成立する
-- R-3 の時点では instance は**まだ `Item`** のままでよい (両方の子を混在させない設計にする)
-- **R-3 が通れば「instance を Item にしなくても階層が辿れる」ことの実証**になり、R-4 の判断材料になる
+`VerilogCommon.Updater` の呼び出し元は **6 箇所** (実測):
+
+| 呼び出し元 | 対象 |
+|---|---|
+| `Data/VerilogFile.cs` L827 | ファイル |
+| `Data/VerilogModuleInstance.cs` L413 | module instance |
+| `Data/InterfaceInstance.cs` L339 | interface instance |
+| `Data/ImportedPackage.cs` L285 | package |
+| `Data/VerilogHeaderFile.cs` L170 | header file |
+| `Data/VerilogHeaderInstance.cs` L482 | header instance |
+
+`VerilogTreeUpdater.Update(VerilogItem, factory, ...)` を呼ぶには **`VerilogItem` の実体**が要る。
+`TextFile` は `Item` を継承しているため `VerilogItem` を継承できず、**6 箇所すべてに
+アダプタ (`VerilogItem` を内部に持つ `Item` 派生) を用意する**ことになる。
+これは実質 **R-4 と同じ規模**で、R-3 と R-4 は分離できない。
+
+**したがって R-3/R-4 は 1 つの段 (R-3') として扱う**:
+
+| 段 | 内容 |
+|---|---|
+| **R-3'** | エディタの 5 型 (`VerilogFile` / `VerilogModuleInstance` / `InterfaceInstance` / `ImportedPackage` / `VerilogHeaderInstance` / `VerilogHeaderFile`) の `UpdateAsync` を、`VerilogItem` ツリーを正とする形に置き換える。`Item.Items` は**表示用の射影**として残す |
+| **R-2** | 階層探索を `VerilogItem` へ (R-3' の後) |
+
+**R-3' の設計方針 (2 つの案)**
+
+| 案 | 内容 | 評価 |
+|---|---|---|
+| **A** | `Item.Items` を**廃止**し、ノードが `VerilogItem` を直接読む | 最も正しいが、`FolderNode` / `FileNode` / `Property` / `FindItems` / `SearchFile` が `Item.Items` に依存しており波及が最大 |
+| **B** | `VerilogItem` ツリーを**正**とし、`Item.Items` は**その射影**として維持 (両方を同期) | 二重管理が残るが、UI 側の変更を最小にできる。**移行期中は現実的** |
+
+**B を推奨**。理由:
+- `Item.Items` は `NavigateNodeFactory.GetNode(Item)` / `FolderNode.UpdateAsync` / `ItemPropertyForm` /
+  `ProjectItemTree` が使っており、廃止は `CodeEditor2` 全体の設計変更になる
+- B なら「正は `VerilogItem`、`Item.Items` はその写し」と明示でき、後から A へ進める
+- **R-2 の目的 (階層探索を `VerilogItem` にする) は B で達成できる**
 
 ## 6. 各段の詳細設計
 
