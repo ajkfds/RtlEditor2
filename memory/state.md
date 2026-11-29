@@ -163,12 +163,26 @@
         `VerilogItem` ではないため成立しない。**「解析対象は常にソースファイル」**に正した
         (instance も「そのファイルを moduleName + overrides で parse する」と表現できる)
     - **コミット**: SystemVerilogCore `394cd46` / CodeEditor2VerilogPlugin `28c5901` / SystemVerilogLanguageServer `73ecb3c`
-  - **R-2 の残り (次に着手)**
+  - **★ 実装中の実測で順序を訂正: R-3 が R-2 の前提**
+    - エディタの `verilogFile.Items` は **`EditorTreeNodeFactory` が作った `Item`** で埋まる
+      (`Data/VerilogCommon/Updater.cs` L61-64)
+    - `VerilogTreeUpdater.Update(item, factory, ...)` は **`VerilogItem` を要求**し、
+      **参照元は LSP のみ** (エディタからは呼ばれていない = 実測)
+    - したがって「階層探索だけ `VerilogItem` に寄せる」ことは**できない**。
+      `VerilogItem` ツリーが存在しないため、**先にツリー自体を `VerilogItem` にする**必要がある
+    - **正しい順序: R-1 → R-3 → R-2 → R-4 → R-5 → R-6** (設計書 §「実装中の実測で判明した訂正」)
+  - **R-3 の残り (次に着手)**
+    | 項目 | 内容 |
+    |---|---|
+    | `VerilogFile` 用アダプタ | `VerilogItemFile` を内部に持つアダプタを作る (`TextFile` は `Item` 継承のため `VerilogItem` を継承できない) |
+    | `VerilogFile.UpdateAsync` | `VerilogCommon.Updater` → `VerilogTreeUpdater.Update(アダプタ, factory, null)` に置換 |
+    | `EditorTreeNodeFactory` の作り替え | 「`VerilogItem` → `NavigateNode`」の factory に (現状は `Item` を作っている) |
+    | `PostParseAsync` のオーバーロード | `VerilogItem` を受ける版を追加 (呼び出し元 3 箇所を `VerilogItem` へ) |
+  - **R-2 の残り (R-3 の後)**
     | 項目 | 内容 |
     |---|---|
     | `parseDownwardAsync` の instance 対応 | `task.buildingBlockName` が非 null のとき `CreateVerilogInstanceDocumentParser` を使う |
     | 階層探索の `Item` → `VerilogItem` | `verilogFile.Items` (Item) を `VerilogTreeUpdater.Update` の結果 (VerilogItem) に置き換える |
-    | `PostParseAsync` のオーバーロード | `VerilogItem` を受ける版を追加 (呼び出し元 3 箇所を `VerilogItem` へ) |
 
 - **Stage N: `SimulationSetup` を SystemVerilogCore へ移設中** (ビルド 0 errors、テスト 1313 合格)
   - ユーザ指示: `はい。全てSimulationSetupは全てSysytemVerilogCore下に移して`

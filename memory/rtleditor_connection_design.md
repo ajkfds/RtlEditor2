@@ -164,13 +164,46 @@ instance が `TextFile` である必要は本質的にない。
 | **R-5** | `CodeView.SetTextFileAsync` を「`TextFile` + optional instance 選択」に。`ParseWorker` も同様 | 中 | 中 | R-4 |
 | **R-6** | `EditorIncludeFileFactory` / `EditorTreeNodeFactory` を削除し、`SystemVerilogCore` の factory + ホスト hook に統一 | 小 | 低 | R-5 |
 
-### 推奨
+### ★ 実装中の実測で判明した訂正 (重要)
 
-**R-1 → R-2 を先に実施**する。理由:
-- R-1 / R-2 は**現状の `Item` ツリーを残したまま**、階層探索の経路だけを `VerilogItem` に寄せられる
-- R-3 以降は「Item 派生を外す」大規模変更で、`CodeEditor2.Data.TextFile` の継承設計に踏み込む
-  (`state.md` の F-2 と同じ壁)
-- **R-2 が通れば「instance を Item にしなくても階層が辿れる」ことが実証**され、R-4 の判断材料になる
+**当初の「R-1 → R-2 を先に」は成立しない。R-3 が R-2 の前提である。**
+
+実測した根拠:
+
+```csharp
+// Data/VerilogCommon/Updater.cs L61-64  (エディタの Updater)
+IReadOnlyList<IVerilogTreeNode> nodes = VerilogTreeBuilder.BuildChildren(
+    new EditorTreeNode(parent),
+    new EditorTreeNodeFactory(item),      // ← 生成物は editor の Item
+    BuildingBlockNameOf(item));
+
+// Tool/ParseHierarchy.cs L389-398  (階層探索)
+List<Item> items = verilogFile.Items.ToList();   // ← Item ツリー
+foreach (var item in items)
+    if (item is CodeEditor2.Data.TextFile tfile)  // ← instance はここで拾われる
+```
+
+- エディタの `verilogFile.Items` は **`EditorTreeNodeFactory` が作った `Item`** で埋まる
+- `VerilogTreeUpdater.Update(item, factory, ...)` は **`VerilogItem` を要求**する
+  (参照元は LSP の `InMemorySystemVerilogCore` のみ。エディタからは呼ばれていない — 実測)
+- したがって **「階層探索だけ `VerilogItem` に寄せる」ことはできない**。
+  `VerilogItem` ツリーが存在しないため、先に**ツリー自体を `VerilogItem` にする**必要がある
+
+→ **正しい順序: R-1 → R-3 → R-2 → R-4 → R-5 → R-6**
+
+| 段 | 内容 | R-2 との関係 |
+|---|---|---|
+| **R-1** | ノードが `VerilogItem` を持てる | **完了済み** |
+| **R-3** | `VerilogFile` のアダプタ `VerilogItemFile` を作り、`VerilogTreeUpdater` で子を作る | **R-2 の前提** |
+| **R-2** | 階層探索を `VerilogItem` へ | R-3 の後 |
+| **R-4** | instance を `Item` から外す | R-2 の後 |
+
+### 推奨 (訂正後)
+
+**R-3 を先に実施**する。理由:
+- R-3 で「エディタのファイルが `VerilogItem` ツリーを持つ」形にすれば、R-2 は自然に成立する
+- R-3 の時点では instance は**まだ `Item`** のままでよい (両方の子を混在させない設計にする)
+- **R-3 が通れば「instance を Item にしなくても階層が辿れる」ことの実証**になり、R-4 の判断材料になる
 
 ## 6. 各段の詳細設計
 
