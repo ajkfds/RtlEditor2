@@ -242,12 +242,36 @@
       | `Data/VerilogCommon/EditorTreeNodeFactory.cs` | `VerilogItemFactory` に置き換わり参照元 **0** |
     - **検証**: `CodeEditor2VerilogPlugin` / `RtlEditor2.Desktop` 0 errors / `dotnet test` **1314 合格 / 0 失敗**
     - **★ 未検証 (実機確認が必要)**: エディタの NavigatePanel の階層表示・クリック・パラメータ上書き
-  - **R-3' の残り (次に着手)**
+  - **★ R-2 完了: 階層探索を `VerilogItem` ツリーへ** (ビルド 0 errors、テスト 1314 合格)
+    - **`parseDownwardAsync` の子探索を差し替え**
+      | 前 | 後 |
+      |---|---|
+      | `verilogFile.Items.ToList()` (エディタの `Item` ツリー) | `VerilogTreeUpdater.Update(treeNode, VerilogItemFactory, buildingBlockName)` |
+      - **理由**: エディタの `Item.Items` は UI フリー木の**射影**なので、射影を辿ると
+        「mirror が先に走っていること」に依存する。`VerilogTreeUpdater` を直接呼べば
+        LSP と同じ規則・同じ順序で辿れる
+    - **新規ヘルパ 2 つ**
+      | メソッド | 役割 |
+      |---|---|
+      | `ResolveTaskNode(IVerilogRelatedFile, Project)` | エディタファイル → その `VerilogItem` (`VerilogFile` / `InstanceTextFile` / `VerilogHeaderFile` / フォールバックでツリー検索) |
+      | `ResolveTaskFile(VerilogItem, Project)` | `VerilogItem` → エディタファイル (`project.GetItem(RelativePath)`) |
+    - **`ParseTask.buildingBlockName` を実使用**: 子が `VerilogInstanceItem` なら `InstancedBuildingBlockName` を積む
+    - **`PostParseAsync(VerilogItem, ParseMode, cancelKey)` を新設**。内部で `ResolveTaskFile` してから
+      既存のファイル版へ委譲 (walk 自体はファイル単位なので)
+    - **呼び出し元 3 箇所を `VerilogItem` 版へ**
+      | ノード | 変更 |
+      |---|---|
+      | `VerilogModuleInstanceNode` | `ModuleInstance.VerilogItem` を渡す |
+      | `InterfaceInstanceNode` | `InterfaceInstance.VerilogItem` を渡す |
+      | `ImportedPackageNode` | `pkg.VerilogItem` を渡す |
+    - **検証**: `CodeEditor2VerilogPlugin` / `RtlEditor2.Desktop` 0 errors / `dotnet test` **1314 合格 / 0 失敗**
+    - **★ 未検証 (実機確認が必要)**: NavigatePanel の階層 / クリック / parameter override
+  - **R-3'/R-2 完了時点の残り**
     | 項目 | 内容 |
     |---|---|
-    | `parseDownwardAsync` | `verilogFile.Items` (Item) → `VerilogItem.Items` へ (**R-2**) |
-    | `PostParseAsync` のオーバーロード | `VerilogItem` を受ける版を追加 (呼び出し元 3 箇所を `VerilogItem` へ) |
-    | 実機確認 | NavigatePanel の階層 / クリック / override |
+    | 実機確認 | NavigatePanel の階層展開 / クリック / override (最優先) |
+    | `SimulationSetup.CreateAsync` | `ParseHierarchy.ParseAsync(VerilogFile, ...)` を `VerilogItem` 版へ寄せるかは任意 |
+    | エディタ最終 | `Data.Item` / `NavigateNode` の二重解消 (方針どおり後回し) |
   - **R-2 の残り (R-3 の後)**
     | 項目 | 内容 |
     |---|---|
