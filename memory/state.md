@@ -86,6 +86,54 @@
 
 ## 進行中タスク (最新)
 
+- **Stage R: RtlEditor 側から SystemVerilogCore へ接続 (設計完了・実装未着手)**
+  - ユーザ指示: `RtlEditor側からの接続を検討したいです。pluginVerilogは現状のSystemVerilogCoreに実装を委譲し、
+    中継用のobjectだけ持ちます。pluginVerilogはVerilogFileのItemを保持しますが、
+    InstanceはNavigateNodeだけ保持する方法でもいけそうか確認して。検討結果をまとめて報告して`
+    → `先に詳細設計を詰めてmemoryに記載して`
+  - **詳細設計は `memory/rtleditor_connection_design.md` に記載済み** (本ファイルは要約のみ)
+  - **結論 (実測)**
+    | 質問 | 回答 |
+    |---|---|
+    | pluginVerilog が SystemVerilogCore に委譲し中継 object だけ持つ | **可能** |
+    | `VerilogFile` の Item は保持し、Instance は NavigateNode だけ保持 | **そのままでは不可**。「instance を `VerilogItem` にする」形なら**可能** |
+  - **不可の理由 (実測 3 点)**
+    | # | 阻害要因 | 実測した根拠 |
+    |---|---|---|
+    | a | 階層探索の作業単位が `TextFile` | `ParseTask(string Id, CodeEditor2.Data.TextFile tarfgetTextFile, bool topLevel)` / `parseDownwardAsync` が `verilogFile.Items.ToList()` で `Item` を辿り次階層を enqueue |
+    | b | instance の parse 結果は「キーで引く表」の入れ物 | `InstanceTextFile.ParsedDocument` → `source.GetInstancedParsedDocument(_getKey())`。キー計算に `_instanceName` / `_parameterOverrides` とロックが要る |
+    | c | エディタで開く対象が `TextFile` | `Controller.CodeEditor.SetTextFileAsync(Data.TextFile?)` / `ParseWorker.Parse(TextFile)` |
+    - `NavigateNode` は UI スレッド専用 (`VerilogModuleInstanceNode.UpdateSubNodes` に
+      `if (!Dispatcher.UIThread.CheckAccess()) Debugger.Break()` がある) ため、parse ワーカーから触れない
+  - **成立する形**: instance を **`VerilogItem`** にする (= LSP と同じ形)。
+    `ParseInstanceAsync(text, file, moduleName, overrides, ...)` が既にあるので、
+    **「instance を開く」は「ファイル + オーバーライド」で表現できる**。`VerilogFile` は `Item` のまま残す
+  - **段階計画 (各段でビルド + 全テスト + コミット)**
+    | 段 | 内容 | 規模 | リスク | 前提 |
+    |---|---|---|---|---|
+    | **R-1** | `NavigatePanelNode` が `VerilogItem` を weak ref で持てるようにする | 小 | 低 | なし |
+    | **R-2** | `ParseHierarchy` の階層探索を `VerilogItem` へ。`ParseTask` を新形状に | 中 | 中 | R-1 |
+    | **R-3** | `VerilogCommon.Updater` を廃止し `VerilogTreeUpdater` に一本化。`EditorTreeNodeFactory` を作り替え | 中 | 中 | R-2 |
+    | **R-4** | `InstanceTextFile` 系 5 型を `Item` 派生から外す | **大** | **高** | R-3 |
+    | **R-5** | `SetTextFileAsync` を「`TextFile` + optional instance 選択」に | 中 | 中 | R-4 |
+    | **R-6** | `EditorIncludeFileFactory` / `EditorTreeNodeFactory` を削除 | 小 | 低 | R-5 |
+  - **推奨**: **R-1 → R-2 を先に実施**。現状の `Item` ツリーを残したまま階層探索の経路だけを寄せられ、
+    **R-2 が通れば「instance を Item にしなくても階層が辿れる」ことが実証**されて R-4 の判断材料になる
+  - **実装時に判明済みの論点 (設計書 §7)**
+    | # | 論点 | 推奨 |
+    |---|---|---|
+    | 1 | `VerilogFile` を `Item` のまま残すか | **残す** (buffer / dirty / 保存 / 監視はエディタ固有) |
+    | 2 | ファイルとツリーノードの橋渡し | **アダプタ** (C# は単一継承のため `TextFile` と `VerilogItem` を併存できない) |
+    | 3 | instance parse の契約 | **`IVerilogSourceFile` に加算** (`CreateVerilogInstanceDocumentParser`) |
+    | 4 | `ExternalProject` の所在 | **導出** (`InstantiatingItem.Project != file.Project`) |
+    | 5 | R-4 を実施するか | **R-2 の結果を見て判断** |
+  - **R-2 の呼び出し元 (実測 6 箇所)**: `PostParseAsync` のオーバーロードを 2 つ用意するのが最小
+    (`VerilogFileNode` L74 / `NavigatePanelMenu` L107 / `Plugin` L229・L245 は `TextFile` のまま、
+    `VerilogModuleInstanceNode` L100 / `InterfaceInstanceNode` L104 / `ImportedPackageNode` L117 は `VerilogItem` へ)
+  - **R-4 の実体 (実測)**: `InstanceTextFile` 参照 20 箇所のうち **12 箇所が死んだコード**
+    (`RegisterInstanceFile` / `TryGetInstanceTextFile` / `instanceDictionary` / `SetOutDated` の instance 伝搬)。
+    着手時にまとめて削除できる
+
 - **Stage N: `SimulationSetup` を SystemVerilogCore へ移設中** (ビルド 0 errors、テスト 1313 合格)
   - ユーザ指示: `はい。全てSimulationSetupは全てSysytemVerilogCore下に移して`
   - **着手前の実測 (規模)**
