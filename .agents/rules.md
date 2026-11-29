@@ -33,9 +33,12 @@
     **Updater も SystemVerilogCore 内**にある。**スレッドフリー**にアクセスできること。
   - アクセス経路は **SystemVerilogLanguageServer を基準**に設計する。
     **LSP は自前でデータ保持せず** SystemVerilogCore から取得する。
-  - **RtlEditor は専用のアクセス経路を持たない**（LSP に準じる）。エディタ側の整備は**後回し**。
-    エディタ内部の `Data.Item` / `NavigateNode` との二重は許容するが、**機構は SystemVerilogCore に委譲**し、
-    **内容を反映する機構にとどめる**。
+  - **2 つのホストが並列に同じ契約へ接続する**:
+    `SystemVerilogLanguageServer → SystemVerilogCore`（基準）と
+    `pluginVerilog → SystemVerilogCore`（基準に準じる。専用経路を作らない）。
+    **RtlEditor は SystemVerilogLanguageServer を介さない。**
+  - **RtlEditor の整備は後回し**。エディタ内部の `Data.Item` / `NavigateNode` との二重は許容するが、
+    **機構は SystemVerilogCore に委譲**し、**内容を反映する機構にとどめる**。
 - 禁止: ホスト側にツリー / parse 結果 / buffer の新しい保持場所を追加する・エディタ専用 API を新設する・
   データ層から `Dispatcher` を参照する。
 

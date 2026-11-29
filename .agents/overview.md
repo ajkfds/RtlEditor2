@@ -24,8 +24,13 @@ A lightweight, modular Integrated Development Environment (IDE) for RTL design, 
 | 層 | 責務 | 禁止事項 |
 |---|---|---|
 | **SystemVerilogCore** | データ (item ツリー)・更新規則 (`VerilogTreeBuilder`)・適用 (`VerilogTreeUpdater`)・ノード生成 (`VerilogItemFactory`)。**UI フリー** | Avalonia / CodeEditor2 を参照しない |
-| **SystemVerilogLanguageServer** | 基準実装。SystemVerilogCore から取得して LSP に変換するだけ | **自前でデータ保持しない** |
-| **RtlEditor (pluginVerilog / CodeEditor2)** | 表示のみ。内部に `Data.Item` / `NavigateNode` を持つが、機構は委譲 | **専用アクセス経路を作らない**・規則を再実装しない |
+| **SystemVerilogLanguageServer** | **基準実装**。SystemVerilogCore から取得して LSP に変換するだけ | **自前でデータ保持しない** |
+| **pluginVerilog** | エディタ側の**アクセス実装**。LSP と同じ経路で SystemVerilogCore に接続する | **専用アクセス経路を作らない**・規則を再実装しない |
+| **RtlEditor (CodeEditor2)** | 表示のみ。内部に `Data.Item` / `NavigateNode` を持つが、機構は `pluginVerilog` 経由で委譲 | 上記の二重実装を増やさない |
+
+**RtlEditor は SystemVerilogLanguageServer を介さない。** 両者は独立したホストで、
+それぞれが `pluginVerilog` / LSP アダプタを通して **同じ SystemVerilogCore の契約**に接続する。
+基準となるのは LSP 側のアクセス形であり、エディタ側はそれに**準じる**（専用経路を作らない）。
 
 ### スレッドフリー性
 
@@ -36,13 +41,26 @@ A lightweight, modular Integrated Development Environment (IDE) for RTL design, 
 
 ### アクセス経路 (LSP を基準に決める)
 
+2 つのホストが**並列**に、同じ契約へ接続する。**RtlEditor は LSP を介さない**。
+
 ```
-SystemVerilogCore (データ + 規則 + Updater、スレッドフリー)
-        ↑ 唯一のアクセス経路 (契約 = SystemVerilogCore.*)
-SystemVerilogLanguageServer   ← 基準。自前でデータを持たない
-        ↑ 同じ経路に準じる (専用経路を作らない)
-RtlEditor (Data.Item / NavigateNode)   ← 後回し。委譲 + 反映のみ
+        SystemVerilogCore (データ + 規則 + Updater、スレッドフリー)
+                ↑                       ↑
+   同じ経路に準じる                 基準となる経路
+   (専用経路を作らない)            (契約 = SystemVerilogCore.*)
+                │                       │
+          pluginVerilog         SystemVerilogLanguageServer
+                ↑                       (自前でデータを持たない)
+          RtlEditor                       ↑
+     (Data.Item / NavigateNode)      VS Code クライアント
+     ← 後回し。委譲 + 反映のみ
 ```
+
+| 経路 | 位置づけ |
+|---|---|
+| **SystemVerilogLanguageServer → SystemVerilogCore** | **基準**。この形を先に決める |
+| **pluginVerilog → SystemVerilogCore** | 基準に**準じる**。同じ契約・同じ規則を使い、専用経路を作らない |
+| **RtlEditor → pluginVerilog** | 表示のみ。`Data.Item` / `NavigateNode` は内部実装として残るが、機構は委譲し内容を反映するだけ |
 
 **新機能は LSP のアクセス形を先に決める**。エディタ都合の API を先に作らない。
 詳細な違反箇所と段階計画は `memory/state.md` の「設計方針 (確定・遵守)」を参照。

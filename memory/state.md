@@ -33,16 +33,31 @@
 
 ### 3. アクセス経路 (LSP を基準に設計する)
 
+**2 つのホストが並列に、同じ契約へ接続する。RtlEditor は LSP を介さない。**
+
 ```
-SystemVerilogCore (データ + 規則 + Updater、スレッドフリー)
-        ↑ これが唯一のアクセス経路 (契約 = SystemVerilogCore.*)
-SystemVerilogLanguageServer   ← 基準実装。自前でデータを持たない
-        ↑ 同じ経路に準じる (専用経路を作らない)
-RtlEditor (Data.Item / NavigateNode)   ← 後回し。委譲 + 反映のみ
+        SystemVerilogCore (データ + 規則 + Updater、スレッドフリー)
+                ↑                       ↑
+   同じ経路に準じる                 基準となる経路
+   (専用経路を作らない)            (契約 = SystemVerilogCore.*)
+                │                       │
+          pluginVerilog         SystemVerilogLanguageServer
+                ↑                       (自前でデータを持たない)
+          RtlEditor                       ↑
+     (Data.Item / NavigateNode)      VS Code クライアント
+     ← 後回し。委譲 + 反映のみ
 ```
+
+| 経路 | 位置づけ |
+|---|---|
+| **SystemVerilogLanguageServer → SystemVerilogCore** | **基準**。この形を先に決める |
+| **pluginVerilog → SystemVerilogCore** | 基準に**準じる**。同じ契約・同じ規則を使う。**専用経路を作らない** |
+| **RtlEditor → pluginVerilog** | 表示のみ。`Data.Item` / `NavigateNode` は内部実装として残るが、機構は委譲し内容を反映するだけ |
 
 - **新機能を設計するときは LSP のアクセス形を先に決める**。エディタ都合の API を先に作らない。
 - 契約は **UI フリー** (`SystemVerilogCore` は Avalonia / CodeEditor2 を参照しない)。
+- **RtlEditor は SystemVerilogLanguageServer を経由しない** (別プロセスの LSP を挟まない)。
+  両者は独立したホストで、`pluginVerilog` と LSP アダプタがそれぞれ SystemVerilogCore に接続する。
 
 ### 4. RtlEditor の扱い (後回し・二重は許容)
 
