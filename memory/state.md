@@ -104,19 +104,43 @@
       （コンパイル一覧はプロジェクトを跨ぐので、各ファイルを**所有プロジェクト**で解決する）
   - **検証**: `SystemVerilogCore` / `RtlEditor2.Desktop` 0 errors / `dotnet test` **1313 合格 / 0 失敗**
   - **コミット**: SystemVerilogCore `5971d25` / メイン (submodule pointer + state.md)
-  - **★ 残り (第 2 段以降) — 実測で確認した阻害要因**
-    | 残作業 | 内容 | 阻害要因 |
+  - **★ 第 2 段 完了: `SimulationSetup` / `ClassFileOrderResolver` の全体を移設** (ビルド 0 errors、テスト 1313 合格)
+    | 移設したもの | 内容 |
+    |---|---|
+    | `SystemVerilogCore/Data/SimulationSetup.cs` | `SearchHier` / `SearchNameSpace` / 各 `Append*` / `GetExternalProjectSetup` / `Create` ほか**本体すべて** |
+    | `SystemVerilogCore/Data/ClassFileOrderResolver.cs` | クラス依存順の整列 (Tarjan SCC) + `typedef class` 前方宣言 |
+    | `Documents/IVerilogSourceFileInstanceView` (新契約) | instance が「どのソースファイルを表すか」を契約で答える |
+    | `VerilogRelatedFileReference.DefinitionName` (追加) | 参照はファイルを記録するが、1 ファイルが複数 block を持ち得るため名前も要る |
+    - **エディタ側 (`pluginVerilog.Data.SimulationSetup`)**: **facade (static) に縮小**。
+      `Create(IVerilogRelatedFile, string)` / `Create(VerilogFile)` / `CreateAsync(VerilogFile)` の 3 つだけを残し、
+      実体は SystemVerilogCore へ委譲
+    - **削除**: `Data/SimulationSetup.cs` (1,294 行) / `Data/ClassFileOrderResolver.cs` (451 行)
+      → **プラグイン側 -1,720 行**
+  - **設計方針 4 原則をすべて適用 (実測)**
+    | # | 原則 | 適用箇所 |
     |---|---|---|
-    | `searchHier` / `searchNameSpace` の移設 (約 600 行) | instance を辿ってファイルを集める本体 | `file.ProjectProperty`(plugin 具象) / `Global.Projects` / `Controller.AppendLog` |
-    | `ClassFileOrderResolver` の移設 (451 行) | クラス依存順の整列 + `typedef class` 前方宣言 | `IVerilogRelatedFile`(約 30) / `ProjectProperty` |
-    | `Create` / `CreateAsync` の移設 | エントリポイント | `pluginVerilog.Data.VerilogFile` / `Tool.ParseHierarchy` |
-    | エディタ側の委譲化 | `Data.SimulationSetup` を薄いラッパに | 上記すべての後 |
-  - **移設先の設計方針 (この段で確定)**
-    1. **ログは `IVerilogDiagnosticLog`**（`IVerilogProject.Log`）経由にする。`Controller.AppendLog` は使わない
-    2. **プロジェクト解決は `IVerilogProject.ResolveProject(name)`** 経由にする。`Global.Projects` は使わない
-    3. **設定は `IVerilogParserSettings`** 経由にする。`ProjectProperty` 具象は使わない
-    4. **ファイルは `IVerilogSourceFile`**。instance の展開は `GetSourceFile` 相当を契約で
-  - **Next**: 上記 1〜4 を適用しながら `searchHier` 群を移設する（各段でビルド + 全テスト + コミット）
+    | 1 | ログは `IVerilogProject.Log` (`IVerilogDiagnosticLog`) | `Controller.AppendLog` 7 箇所 → `setup.Log?.WriteWarning(...)` |
+    | 2 | プロジェクト解決は `ResolveProject(name)` | `Global.Projects` 3 箇所 → 契約 |
+    | 3 | 設定は `IVerilogParserSettings` | `ProjectProperty` 具象 → 契約 |
+    | 4 | ファイルは `IVerilogSourceFile` | `IVerilogRelatedFile` 全廃。instance 展開は `IVerilogSourceFileInstanceView` |
+  - **★ 実測で判明した重要な設計点**
+    - `IVerilogSourceFile` には `RelativePath` が無い → **`FileRelativePath`**（`Id` は URI）
+    - `IVerilogParserSettings.GetAbsolutePath` は無い → **`IVerilogProject.GetAbsolutePath`** を新設 (前段)
+    - `VerilogRelatedFileReference` は**ファイルを記録するが定義名を持たない** → `DefinitionName` を追加し、
+      未設定なら**プロジェクトの item ツリー**からパス/名前で解決するフォールバックを実装
+  - **検証**: `SystemVerilogCore` / `CodeEditor2VerilogPlugin` / `CodeEditor2IcarusVerilogPlugin` /
+    `CodeEditor2VivadoPlugin` / `SystemVerilogLanguageServer` / `RtlEditor2.Desktop` すべて 0 errors /
+    `dotnet test` **1313 合格 / 0 失敗** (`SimulationSetupTests` 5 合格)
+  - **コミット**: SystemVerilogCore `b2c46b1` / CodeEditor2VerilogPlugin `8bb59c0` /
+    CodeEditor2IcarusVerilogPlugin `5309bde` / CodeEditor2VivadoPlugin `9373ac1` /
+    SystemVerilogLanguageServer `988cad4` / メイン `6146323`
+  - **Next (残り)**
+    | 段 | 内容 | 備考 |
+    |---|---|---|
+    | **D'-4b** | parse の file 引数を `this` に | `SimulationSetup` が契約化されたので**再挑戦できる** |
+    | **D'-2** | `_pluginItems` / `GetOrCreatePluginItem` / `SetPluginItemText` 削除 | D'-4b と同時 |
+    | **D'-5** | `CreateVerilogFile` / `_verilogFile` / `GetPluginVerilogFileForParse` 削除 | D'-2 の後 |
+    | エディタ最終 | `Data.Item` / `NavigateNode` の委譲化 | 後回し (方針どおり) |
 
 - **Stage M: 委譲先を SystemVerilogCore へ (段階 A' / B' 完了 — buffer)** (ビルド 0 errors、テスト 1313 合格)
   - ユーザ指示: `委譲先はSystemVerilogCoreであるべきでは？` → `1で進めて。 D'まで。`
