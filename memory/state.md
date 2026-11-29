@@ -172,6 +172,21 @@
       まだ失敗する（`GetPluginVerilogFilePublic` が plugin item を返す経路が残るため）
   - **★ 判明した順序**: `VerilogProject` の修正は**単独では安全**（`this` を渡さなければ 1313 合格）。
     `this` を渡すのは**インスタンス経路も plugin item 非依存にしてから**
+  - **段階 D'-4b (部分) 完了: ノードメニューを契約で答える** (ビルド 0 errors、テスト 1313 合格)
+    - `ResolveHierarchyMenuFile` が `GetPluginVerilogFilePublic()`（plugin item）を返していたのを
+      **`InMemoryFile`（契約）** に変更
+    - これで `NavigateNodeMenuBuilder.GetDisabledReason` の
+      `context.File.VerilogParsedResult` が契約経由で答まり、**simulation setup 行の enabled 判定が通る**
+    - **新規 `Server/LspHandler.SimulationSetup.cs`**: `ResolvePluginItemFor(IVerilogSourceFile?)` を新設。
+      **simulation setup の収集本体だけ**が plugin 型を要求するので、その絞り込みを 1 箇所に隔離した
+      （エディタが `VerilogFile` を渡すのと同じ位置づけ）
+    - `BuildSimulationSetupText` を `static` → インスタンスメソッドに（`ResolvePluginItemFor` を呼ぶため）
+    - **実測**: `HierarchyMenuTests` **6 合格**
+  - **★ `this` を渡すと残る 2 件 (実測)**: `ResolvePluginItemFor` が `file.Id` から plugin item を引くが、
+    **plugin item は別の parse 結果を持つ**ため、`this` を渡した parse と噛み合わない
+    - `SimulationSetupEntry_IsOfferedAndListsTheFiles`（収集が空）
+    - `HierarchyNodes_CarryPresentationMetadata`（インスタンスの位置が null）
+    - **結論**: `SimulationSetup` 自体を契約化するまで `this` は渡せない（D'-5 の前提が変わる）
   - **Next (D' の残り・順序を確定)**
     | 段 | 内容 | 前提 |
     |---|---|---|
