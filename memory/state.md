@@ -134,13 +134,43 @@
   - **コミット**: SystemVerilogCore `b2c46b1` / CodeEditor2VerilogPlugin `8bb59c0` /
     CodeEditor2IcarusVerilogPlugin `5309bde` / CodeEditor2VivadoPlugin `9373ac1` /
     SystemVerilogLanguageServer `988cad4` / メイン `6146323`
-  - **Next (残り)**
-    | 段 | 内容 | 備考 |
-    |---|---|---|
-    | **D'-4b** | parse の file 引数を `this` に | `SimulationSetup` が契約化されたので**再挑戦できる** |
-    | **D'-2** | `_pluginItems` / `GetOrCreatePluginItem` / `SetPluginItemText` 削除 | D'-4b と同時 |
-    | **D'-5** | `CreateVerilogFile` / `_verilogFile` / `GetPluginVerilogFileForParse` 削除 | D'-2 の後 |
-    | エディタ最終 | `Data.Item` / `NavigateNode` の委譲化 | 後回し (方針どおり) |
+  - **★ D'-4b / D'-2 / D'-5 完了: LSP から plugin item tree を全廃** (ビルド 0 errors、テスト **1313 合格 / 0 失敗**)
+    - ユーザ指示: 前段の続き (`D'-4b` → `D'-2` → `D'-5`)
+    - **D'-4b**: `ParseSystemVerilog` の file 引数を **`this` (InMemoryFile)** に。
+      `SimulationSetup` が契約化されたので、前回失敗した 2 件は通った
+    - **D'-2**: `_pluginItems` (`Dictionary<string, CodeEditor2.Data.TextFile>`) を**削除**。
+      名前を実態に合わせて整理した
+      | 旧 | 新 | 内容 |
+      |---|---|---|
+      | `RegisterPluginItem(file)` | **`RegisterItemTreeEntry(file)`** | 相対パス解決 + ツリー登録 + instance cache 破棄 |
+      | `RegisterInItemTree(file, rel)` | **`PlaceInItemTree(file, rel)`** | `ItemTree` にファイルを置く |
+      | `RebuildPluginItemTree()` | **`RebuildItemTree()`** (呼び出し 4 箇所も追従) | ルート確定後の再キー |
+      | `RemovePluginItem(file)` | **`RemoveItemTreeEntry(file)`** | 親の `Items` から外すだけ |
+      | `_pluginItemLock` | **`_itemTreeLock`** | ツリーの排他 |
+    - **D'-5**: `GetPluginVerilogFile` / `GetPluginFileForUri` / `GetPluginVerilogFileForParse` /
+      `CreateVerilogFile` / `_verilogFile` / `GetPluginItem` を**削除**
+    - **死んだ経路も削除**: `EnsureInstanceParsed` (引数が `pluginVerilog.Data.IVerilogRelatedFile` を要求するため
+      LSP のノードでは**常に即 return** していた) と `EnsureInstanceTreeParsed`。
+      インスタンスの parse 結果は `ParseEngine.ParseInstanceAsync` と `ParseInstanceItem` が
+      **それぞれ自分のキーで登録する**ので、ツリーを歩く必要が無くなっていた
+    - **実測 (成果)**
+      | 計測 | 前 | 後 |
+      |---|---|---|
+      | `InMemorySystemVerilogCore.cs` の変更 | — | **+92 / -491** (3 ファイル計) |
+      | LSP の `pluginVerilog.` 参照 | 8 | **4** (すべて `Plugin` / `ProjectProperty` の登録 = ホストの初期化) |
+      | LSP の `GetPlugin*` / `_pluginItems` | 8 種 | **0** |
+    - **テストの追従**: `FileClassifyTests` が `project.GetPluginItem(...)` の型を見ていた 3 箇所を、
+      **`PluginProject.GetFileType(...)` の判定**を見る形に変更 (「どの型になるか」ではなく
+      「override が効いているか」が本質。item tree は SystemVerilogCore のものになった)
+    - **検証**: `SystemVerilogLanguageServer` / `RtlEditor2.Desktop` 0 errors /
+      `dotnet test` **1313 合格 / 0 失敗**
+    - **Next (残り)**
+      | 段 | 内容 | 備考 |
+      |---|---|---|
+      | エディタ最終 | `Data.Item` / `NavigateNode` の委譲化 | 後回し (方針どおり) |
+      | 実機確認 | VS Code で include / 階層展開 / instance クリック / simulation setup | 下記の注意参照 |
+    - **★ 注意 (publish 必須)**: C# を変更したので `update-server.bat` で同梱サーバを更新しないと
+      VS Code 側の挙動は変わらない (`RtlEditorVscodeExtension/server/` は .gitignore 対象)
 
 - **Stage M: 委譲先を SystemVerilogCore へ (段階 A' / B' 完了 — buffer)** (ビルド 0 errors、テスト 1313 合格)
   - ユーザ指示: `委譲先はSystemVerilogCoreであるべきでは？` → `1で進めて。 D'まで。`
