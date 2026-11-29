@@ -185,13 +185,44 @@
     | **B** | `VerilogItem` ツリーを**正**とし、`Item.Items` は**その射影**として維持 | **推奨**。二重管理は残るが UI 側の変更を最小にでき、後から A へ進める |
     - `Item.Items` の利用元 (実測): `NavigateNodeFactory.GetNode(Item)` / `FolderNode.UpdateAsync` /
       `ItemPropertyForm` / `ProjectItemTree` / `VerilogCommon.Updater` / `ParseHierarchy`
+  - **★ R-3' (第 1 段) 完了: `VerilogFile` が `VerilogItem` を参照し、その内容を `Item.Items` へ反映** (ビルド 0 errors、テスト 1314 合格)
+    - **ユーザ指示 (設計方針・確定)**:
+      > `TextFile` は `Item` を継承しているため `VerilogItem` を継承できません。
+      > `VerilogFile` は `VerilogItem` への参照を保持。`VerilogItem` の変更を `VerilogFile` 側で update する。
+    - **この方針で「アダプタを 6 箇所に作る」必要が消えた**。`VerilogFile` が**参照を持つだけ**なので、
+      継承を変えずに「正は `VerilogItem`、`Item.Items` は射影」という形にできる
+    - **実装**
+      | 変更 | 内容 |
+      |---|---|
+      | `Project.VerilogTree` (新設) | `VerilogItemProject`。プロジェクトが UI フリーのツリーを 1 つ持つ |
+      | `Project.SyncVerilogTree()` (新設) | `Name` / `RootPath` / `Settings` / `ProjectResolver` / `Log` / `IncludeFileFactory` をツリーへ設定 |
+      | `Plugin.projectCreated` | `ProjectProperty` 登録の直後に `project.SyncVerilogTree()` を呼ぶ (**配線**) |
+      | `VerilogFile.VerilogItem` (新設) | このファイルの `VerilogItemFile`。初回参照時に生成し、`Project.VerilogTree` に登録 |
+      | `VerilogFile.MirrorVerilogTreeAsync` (新設) | `VerilogTreeUpdater.Update(node, VerilogItemFactory, null)` → 結果を `Item.Items` へ射影 |
+      | `VerilogFile.CreateEditorItem` (新設) | `VerilogItem` → エディタ item の変換 (module / interface / building block / package) |
+      | `VerilogFile.CreateBuildingBlockItem` (新設) | 複数 block ファイルの「block 自身」ノード用 |
+      | `VerilogFile.ParseInstanceNode` (新設) | instance ノードを「それ自身」として parse (parameter override 適用) |
+      | `VerilogFile.UpdateAsync` | `VerilogCommon.Updater` → `MirrorVerilogTreeAsync` に置換 |
+    - **★ 実装中に踏んだ罠 (記録)**
+      1. **`VerilogTreeUpdater.Update` の factory は `VerilogItem` を返す必要がある**
+         (`if (node is not VerilogItem child) continue;` で捨てられる)。
+         当初 `EditorTreeNodeFactory` (Item を返す) を渡して**子が 1 つも登録されない**状態になった
+         → `VerilogItemFactory` に変更し、**射影は `node.Items` を読む**形にした
+      2. **`VerilogIncludeFile` は `CodeEditor2.Data.Item` に変換できない** (CS0039)。
+         include のエディタ item は**パーサが `EditorIncludeFileFactory` 経由で作る**ので、
+         `FindExistingItem` で見つかる。射影では**新規作成しない**
+      3. `VerilogModuleInstance.CreateForBuildingBlock` は**存在しない** → `CreateBuildingBlockItem` を自前で実装
+    - **検証**: `CodeEditor2` / `CodeEditor2VerilogPlugin` / `RtlEditor2.Desktop` 0 errors /
+      `dotnet test` **1314 合格 / 0 失敗**
+    - **★ 未検証 (実機確認が必要)**: エディタの NavigatePanel で階層が従来どおり出ること。
+      `VerilogFile` だけを移行した段階なので、**instance 配下はまだ `VerilogCommon.Updater`** が担当している
   - **R-3' の残り (次に着手)**
     | 項目 | 内容 |
     |---|---|
-    | `VerilogFile` 用アダプタ | `VerilogItemFile` を内部に持つアダプタを作る (`TextFile` は `Item` 継承のため `VerilogItem` を継承できない) |
-    | `UpdateAsync` 6 箇所 | `VerilogCommon.Updater` → `VerilogTreeUpdater.Update(アダプタ, factory, ...)` に置換し、結果を `Item.Items` へ射影 |
-    | `EditorTreeNodeFactory` の作り替え | 「`VerilogItem` → `Item`」の変換に (現状は `Item` を新規生成している) |
+    | `UpdateAsync` 残り 5 箇所 | `VerilogModuleInstance` L413 / `InterfaceInstance` L339 / `ImportedPackage` L285 / `VerilogHeaderFile` L170 / `VerilogHeaderInstance` L482 を `MirrorVerilogTreeAsync` 相当に |
     | `PostParseAsync` のオーバーロード | `VerilogItem` を受ける版を追加 (呼び出し元 3 箇所を `VerilogItem` へ) |
+    | `parseDownwardAsync` | `verilogFile.Items` (Item) → `VerilogItem.Items` へ |
+    | `VerilogCommon.Updater` | 全 6 箇所が移行できたら削除 |
   - **R-2 の残り (R-3 の後)**
     | 項目 | 内容 |
     |---|---|
