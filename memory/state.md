@@ -133,6 +133,42 @@
   - **R-4 の実体 (実測)**: `InstanceTextFile` 参照 20 箇所のうち **12 箇所が死んだコード**
     (`RegisterInstanceFile` / `TryGetInstanceTextFile` / `instanceDictionary` / `SetOutDated` の instance 伝搬)。
     着手時にまとめて削除できる
+  - **★ R-1 完了: `NavigatePanelNode` が `VerilogItem` を持てるようにした** (ビルド 0 errors、テスト 1314 合格)
+    | 変更 | 内容 |
+    |---|---|
+    | `NavigatePanelNode(VerilogItem item)` | 新コンストラクタ。`VerilogItem.PresentationChanged` を購読 |
+    | `NavigatePanelNode.VerilogItem` | weak ref で保持 (`Item` と同じ理由 = 破棄済みサブツリーを引き留めない) |
+    | `NavigatePanelNode.IsDataItemGone` | `Item` / `VerilogItem` のどちらでも「消えた」を答えられる |
+    | `Dispose` | `VerilogItem` の購読解除を追加 |
+    | `OnSelected` | `item.IsDeleted` の判定を `IsDataItemGone` に置換 |
+    | `NavigateNodeFactory.RegisterVerilogItem<TItem>` | `where TItem : VerilogItem` の登録口を新設 |
+    | `NavigateNodeFactory.GetNode(VerilogItem)` / `Forget(VerilogItem)` | `verilogItemNodes` 辞書 (weak) で管理 |
+    | `NavigateNodeFactory.CreateVerilogItem` | 型を辿って登録済み creator を使う。未登録は `NotSupportedException` |
+    - **設計の要点**: `Item` と `VerilogItem` は無関係な型 (C# は単一継承) なので、
+      ノードは**どちらか一方**を持つ。ファイルは `Item` のまま、instance は `VerilogItem` へ移せる土台ができた
+    - **コミット**: CodeEditor2 `c7cdb04`
+  - **★ R-2 の土台完了: instance パーサ生成を契約に追加** (ビルド 0 errors、テスト 1314 合格)
+    - **新契約 `IVerilogSourceFile.CreateVerilogInstanceDocumentParser(moduleName, parameterOverrides, parseMode, token)`**
+      (加算専用。null を返せば「instance parse 不可」で、呼び出し側は素のファイル parse にフォールバック)
+    - **実装 4 箇所**
+      | ホスト | 実装 |
+      |---|---|
+      | `VerilogFile` (editor) | `new Parser.VerilogParser(this, moduleName, overrides, mode, token)` |
+      | `InstanceTextFile` (editor) | `SourceVerilogFile` へ委譲 (instance wrapper は 1 instance のビューなので引数は通常一致) |
+      | `VerilogHeaderFile` (editor) | **null** (ヘッダは parameter override で instance 化されない) |
+      | `InMemoryFile` (LSP) | `new SystemVerilogCore.Parsing.VerilogParser(this, _codeDocument, moduleName, overrides, mode)` |
+    - **`ParseTask` を拡張**: `(string Id, TextFile tarfgetTextFile, string? buildingBlockName, bool topLevel)`。
+      **`buildingBlockName` が非 null なら instance として parse する**、という形にした
+      - 当初 `VerilogItem` を直接持たせようとしたが、`VerilogFile` (editor のファイル) は
+        `VerilogItem` ではないため成立しない。**「解析対象は常にソースファイル」**に正した
+        (instance も「そのファイルを moduleName + overrides で parse する」と表現できる)
+    - **コミット**: SystemVerilogCore `394cd46` / CodeEditor2VerilogPlugin `28c5901` / SystemVerilogLanguageServer `73ecb3c`
+  - **R-2 の残り (次に着手)**
+    | 項目 | 内容 |
+    |---|---|
+    | `parseDownwardAsync` の instance 対応 | `task.buildingBlockName` が非 null のとき `CreateVerilogInstanceDocumentParser` を使う |
+    | 階層探索の `Item` → `VerilogItem` | `verilogFile.Items` (Item) を `VerilogTreeUpdater.Update` の結果 (VerilogItem) に置き換える |
+    | `PostParseAsync` のオーバーロード | `VerilogItem` を受ける版を追加 (呼び出し元 3 箇所を `VerilogItem` へ) |
 
 - **Stage N: `SimulationSetup` を SystemVerilogCore へ移設中** (ビルド 0 errors、テスト 1313 合格)
   - ユーザ指示: `はい。全てSimulationSetupは全てSysytemVerilogCore下に移して`
