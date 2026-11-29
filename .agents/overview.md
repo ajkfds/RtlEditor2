@@ -4,6 +4,49 @@ A lightweight, modular Integrated Development Environment (IDE) for RTL design, 
 
 > **Beta Version Notice**: This project is currently in the early prototype stage.
 
+## 設計方針 (確定・全作業の前提)
+
+> データ保持の基盤は **SystemVerilogCore** に持たせる。`SystemVerilogCore.VerilogItem` が
+> 全ての VerilogFile / Instance 類を Tree 状に保持する。**Updater も SystemVerilogCore 内**に持つ。
+> これらのデータへのアクセスは**スレッドフリー**に行えるようにする。
+>
+> ここへのアクセスは **SystemVerilogLanguageServer からのアクセスをベースに設計**する。
+> SystemVerilogLanguageServer は**自前でデータ保持せず**、SystemVerilogCore から取得する。
+>
+> RtlEditor 側からのアクセスは**専用のアクセス経路をもたせず**、SystemVerilogLanguageServer からの
+> アクセスに準じる。よってこちらの実装は**後回し**とする。
+> RtlEditor は内部実装として `Data.Item` と `NavigateNode` を持ち、SystemVerilogCore と
+> **二重になる箇所は残る**が、内部機構は SystemVerilogCore に**委譲**し、
+> SystemVerilogCore の内容を**反映する機構にとどめる**。
+
+### 層と責務
+
+| 層 | 責務 | 禁止事項 |
+|---|---|---|
+| **SystemVerilogCore** | データ (item ツリー)・更新規則 (`VerilogTreeBuilder`)・適用 (`VerilogTreeUpdater`)・ノード生成 (`VerilogItemFactory`)。**UI フリー** | Avalonia / CodeEditor2 を参照しない |
+| **SystemVerilogLanguageServer** | 基準実装。SystemVerilogCore から取得して LSP に変換するだけ | **自前でデータ保持しない** |
+| **RtlEditor (pluginVerilog / CodeEditor2)** | 表示のみ。内部に `Data.Item` / `NavigateNode` を持つが、機構は委譲 | **専用アクセス経路を作らない**・規則を再実装しない |
+
+### スレッドフリー性
+
+- ツリーと parse 結果は**複数スレッドから参照・更新**できること (UI スレッドを要求しない)。
+- 変更は**通知のみ** (`VerilogItem.PresentationChanged`)。**どう反映するかは購読側の責務**。
+- データ層から `Dispatcher` / UI 型を参照しない。反映は購読側 (エディタ = `NavigatePanelNode`、
+  LSP = `LspHandler` の `rtl/hierarchyInvalidated` push) が行う。
+
+### アクセス経路 (LSP を基準に決める)
+
+```
+SystemVerilogCore (データ + 規則 + Updater、スレッドフリー)
+        ↑ 唯一のアクセス経路 (契約 = SystemVerilogCore.*)
+SystemVerilogLanguageServer   ← 基準。自前でデータを持たない
+        ↑ 同じ経路に準じる (専用経路を作らない)
+RtlEditor (Data.Item / NavigateNode)   ← 後回し。委譲 + 反映のみ
+```
+
+**新機能は LSP のアクセス形を先に決める**。エディタ都合の API を先に作らない。
+詳細な違反箇所と段階計画は `memory/state.md` の「設計方針 (確定・遵守)」を参照。
+
 ## Key Features
 
 - **Hierarchy Awareness**: Built-in Verilog/SystemVerilog parser that understands `parameter` and `generate` blocks.

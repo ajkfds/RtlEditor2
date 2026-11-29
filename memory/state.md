@@ -1,6 +1,74 @@
 
 # 作業状態 (State)
 
+## 設計方針 (確定・遵守)
+
+> ユーザ指示 (2026-XX-XX、全作業の前提。個別タスクより優先する):
+> データ保持の基盤は SystemVerilogCore に持たせる。SystemVerilogCore.VerilogItem が
+> 全ての VerilogFile, Instance 類を Tree 状に保持する。Updater も SystemVerilogCore 内に持つ。
+> これらのデータへのアクセスはスレッドフリーに行えるようにする。
+> ここへのアクセスは SystemVerilogLanguageServer からのアクセスをベースに設計する。
+> SystemVerilogLanguageServer は自前でデータ保持せず、SystemVerilogCore から取得する。
+> RtlEditor 側からのアクセスは専用のアクセス経路をもたせず、SystemVerilogLanguageServer からの
+> アクセスに準じる。よってこちらの実装は後回しとする。
+> RtlEditor は内部実装としては Data.Item と NavigateNode を持ち、SystemVerilogCore と二重になる箇所は
+> 残るが、内部機構は SystemVerilogCore に委譲し、SystemVerilogCore の内容を反映する機構にとどめる。
+
+### 1. データの所在 (単一の真実)
+
+| 対象 | 所在 | 禁止事項 |
+|---|---|---|
+| VerilogFile / Instance / Include / Package の**ツリー** | `SystemVerilogCore.Data.VerilogItem` (基底) / `VerilogItemFile` / `VerilogInstanceItem` / `VerilogIncludeFile` / `VerilogItemProject` | ホスト側に同じ構造を別に持たない |
+| ツリーの**更新規則** | `SystemVerilogCore.Tree.VerilogTreeBuilder` (内容) + `SystemVerilogCore.Data.VerilogTreeUpdater` (適用) | ホスト側に更新規則を再実装しない |
+| ツリーの**ノード生成** | `SystemVerilogCore.Data.VerilogItemFactory` (UI フリー) | ホストが独自 factory を作らない (editor の `EditorTreeNodeFactory` は委譲のみ) |
+| parse 結果 / buffer / インスタンス表 | 各 item (`VerilogItem.ParsedResult` ほか) | ホストが別に保持しない |
+
+### 2. スレッドフリー性
+
+- ツリーと parse 結果は**複数スレッドから参照・更新できる**こと (UI スレッドを要求しない)。
+- 変更は**通知のみ**行う (`VerilogItem.PresentationChanged` / `NotifyPresentationChanged`)。
+  **どう反映するかは購読側の責務**。データ層から `Dispatcher` を呼ばない。
+- 反映は購読側が行う: エディタ = `NavigatePanelNode` が UI スレッドへ Post、
+  LSP = `LspHandler` が `rtl/hierarchyInvalidated` を push。
+
+### 3. アクセス経路 (LSP を基準に設計する)
+
+```
+SystemVerilogCore (データ + 規則 + Updater、スレッドフリー)
+        ↑ これが唯一のアクセス経路 (契約 = SystemVerilogCore.*)
+SystemVerilogLanguageServer   ← 基準実装。自前でデータを持たない
+        ↑ 同じ経路に準じる (専用経路を作らない)
+RtlEditor (Data.Item / NavigateNode)   ← 後回し。委譲 + 反映のみ
+```
+
+- **新機能を設計するときは LSP のアクセス形を先に決める**。エディタ都合の API を先に作らない。
+- 契約は **UI フリー** (`SystemVerilogCore` は Avalonia / CodeEditor2 を参照しない)。
+
+### 4. RtlEditor の扱い (後回し・二重は許容)
+
+- RtlEditor は `Data.Item` と `NavigateNode` を内部実装として持ち続ける (**二重管理は残る**)。
+- ただし **内部機構は SystemVerilogCore に委譲**し、**SystemVerilogCore の内容を反映する機構にとどめる**
+  (規則・ツリー内容をエディタ側で再実装しない)。
+- **専用のアクセス経路を作らない**。LSP と同じ契約・同じ規則を使う。
+- したがって **エディタ側の整備は LSP 側が完成してから**行う。
+
+### 5. この方針に照らした現在の違反箇所 (実測・未解消)
+
+| 違反 | 場所 | 解消の方向 |
+|---|---|---|
+| ツリーの二重保持 | LSP の `_pluginItems` (plugin の `VerilogFile`) と `InMemoryFile` (VerilogItem 派生) が並存。`InMemoryFile` は基底 `Items` を持つのに契約で `null` を返す | plugin item tree を廃し、`InMemoryFile` の `Items` を唯一のツリーにする |
+| parse 結果 / buffer の二重保持 | `InMemoryFile` が `_codeDocument` / `_parsedDocument` を持ちながら、契約メンバが `ParseFile` (plugin ファイル) へ委譲 | 契約メンバを自己完結にする (段階 A) |
+| 設定の二重保持 | `ProjectSettings` が plugin `ProjectProperty` へ委譲。plugin 側は `ProjectProperties[StaticID]` を要求するため、委譲を外すと parse が throw | 名前空間等を契約へ寄せる (段階 B) |
+| シンボル表の写し | `_allElements` / `_byName` / `_buildingBlocks` / `_members` が parse 結果の写し | parse 結果から直接読む形へ (段階 C) |
+| エディタ側の独自 factory | `EditorTreeNodeFactory` / `EditorTreeNode` | 委譲のみ残す (LSP 完成後) |
+
+### 6. 作業上の禁止事項 (この方針から導かれるもの)
+
+- **ホスト側にツリー・parse 結果・buffer の新しい保持場所を追加しない**
+- **エディタ専用のアクセス経路・専用 API を新設しない**
+- **データ層から `Dispatcher` / UI 型を参照しない**
+- 変更を反映する必要があるときは **通知 + 購読側の反映** にする
+
 ## 進行中タスク (最新)
 
 - **Stage L: インスタンス登録を契約化 (`IVerilogInstanceRecorder`) — 完了** (ビルド 0 errors、テスト 1313 合格)
@@ -38,10 +106,17 @@
       `ProjectProperty` が `ProjectProperties[StaticID]` を要求する)
     - **判断**: これらは「LSP が plugin item tree を持たない」設計に踏み込む作業で、
       影響範囲が大きい。**契約化 (本 Stage) までを確定**し、LSP 側の変更はすべて撤回した
-    - **Next (要設計判断)**: `InMemoryFile` を plugin ファイル委譲から自己完結にするには、
-      1. `ProjectSettings` を plugin `ProjectProperty` に依存させない (名前空間の契約化)
-      2. `CreateVerilogDocumentParser` / `AcceptVerilogParsedDocumentAsync` も自己完結にする
-      の 2 点が必要。段階を分けて 1 つずつ実測すること
+    - **Next (上の「設計方針」に沿って段階化。1 段ごとにビルド + 全テスト + コミット)**
+      | 段 | 内容 | 対象 | 前提 |
+      |---|---|---|---|
+      | **A** | `InMemoryFile` の契約メンバを自己完結にする (委譲廃止) | `FileRelativePath` / `VerilogTextDocument` / `VerilogParsedResult` / `GetInstancedParsedDocument` / インスタンス表 | 自分の `_codeDocument` / `_parsedDocument` が既にある |
+      | **B** | `ProjectSettings` を plugin `ProjectProperty` に依存させない | 名前空間 (`DefinitionNameSpace` / `PackageNameSpace` / `UnitNameSpace` / `Macros`) を契約へ | A の後。**ここが本丸** (前回 throw した箇所) |
+      | **C** | `_pluginItems` / `CreateVerilogFile` を削除 | plugin item tree の廃止 | A・B の後 |
+      | **D** | parse の file 引数を `this` に | `InMemorySystemVerilogCore.ParseSystemVerilog` | C の後 (A〜C で阻害要因が消える見込み) |
+      | **E** | LSP に `IVerilogInstanceRecorder` を実装 | `InMemoryFile` (現在 **LSP だけ未実装**) | A と同時でよい |
+      | **F** | エディタ側の委譲化 | `EditorTreeNodeFactory` を薄くする | **後回し** (LSP 完成後) |
+    - **注意**: 前回 B を飛ばして A と D を同時に行い、`WordScanner.ProjectProperty` の throw で大量失敗した。
+      **段階を飛ばさず、各段で全テストを通す**こと
 
 - **Stage K 完了: `CreateInstanceItem` の痕跡 (死んだ分岐) を削除 / parse と item 登録を分離** (ビルド 0 errors、テスト 1313 合格)
   - ユーザ指示: `CreateInstanceItem 依存の除去 の手法について検討して報告して` → 報告後に `Aを実施して`

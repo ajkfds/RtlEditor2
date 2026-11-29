@@ -25,3 +25,17 @@
 - 成果物（コード）とメタデータ（ログ・指示）を混同させないこと。
 - `memory/state.md` を更新する際は、読みやすさを保つためマークダウンのリスト形式を維持してください。
 
+#### 4. 設計方針（確定・最優先）
+- **`memory/state.md` 冒頭の「設計方針 (確定・遵守)」と `.agents/overview.md` の「設計方針」は
+  個別タスクの指示より優先する。** 実装前に必ず目を通すこと。
+- 要旨:
+  - データ保持の基盤は **SystemVerilogCore**。`VerilogItem` が全 VerilogFile / Instance をツリー状に保持し、
+    **Updater も SystemVerilogCore 内**にある。**スレッドフリー**にアクセスできること。
+  - アクセス経路は **SystemVerilogLanguageServer を基準**に設計する。
+    **LSP は自前でデータ保持せず** SystemVerilogCore から取得する。
+  - **RtlEditor は専用のアクセス経路を持たない**（LSP に準じる）。エディタ側の整備は**後回し**。
+    エディタ内部の `Data.Item` / `NavigateNode` との二重は許容するが、**機構は SystemVerilogCore に委譲**し、
+    **内容を反映する機構にとどめる**。
+- 禁止: ホスト側にツリー / parse 結果 / buffer の新しい保持場所を追加する・エディタ専用 API を新設する・
+  データ層から `Dispatcher` を参照する。
+
