@@ -114,11 +114,11 @@ namespace SystemVerilogLanguageServer.Tests
                 endmodule
                 """);
 
-            pluginVerilog.Data.SimulationSetup? setup = pluginVerilog.Data.SimulationSetup.Create(top);
+            SystemVerilogCore.Data.SimulationSetup? setup = SystemVerilogCore.Data.SimulationSetup.Create(top);
             Assert.NotNull(setup);
 
             // the instantiated leaf module's source file must be collected
-            Assert.Contains(setup!.Files, f => f.RelativePath.EndsWith("leaf.sv", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(setup!.Files, f => f.FileRelativePath.EndsWith("leaf.sv", StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>
@@ -150,11 +150,11 @@ namespace SystemVerilogLanguageServer.Tests
             // simulate a stale unfound entry left over from an earlier pass
             top.VerilogParsedDocument!.UnfoundModules.Add("some_removed_module");
 
-            pluginVerilog.Data.SimulationSetup? setup = pluginVerilog.Data.SimulationSetup.Create(top);
+            SystemVerilogCore.Data.SimulationSetup? setup = SystemVerilogCore.Data.SimulationSetup.Create(top);
             Assert.NotNull(setup);
 
             // the resolved leaf instance must still be collected
-            Assert.Contains(setup!.Files, f => f.RelativePath.EndsWith("leaf.sv", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(setup!.Files, f => f.FileRelativePath.EndsWith("leaf.sv", StringComparison.OrdinalIgnoreCase));
             // and the stale entry is surfaced instead of silently ignored
             Assert.Contains(setup.UnfoundModules, m => m.Contains("some_removed_module", StringComparison.Ordinal));
         }
@@ -177,11 +177,11 @@ namespace SystemVerilogLanguageServer.Tests
                 endmodule
                 """);
 
-            pluginVerilog.Data.SimulationSetup? setup = pluginVerilog.Data.SimulationSetup.Create(top);
+            SystemVerilogCore.Data.SimulationSetup? setup = SystemVerilogCore.Data.SimulationSetup.Create(top);
             Assert.NotNull(setup);
 
-            Assert.Contains(setup!.Files, f => f.RelativePath.EndsWith("top.sv", StringComparison.OrdinalIgnoreCase));
-            Assert.Contains(setup.GetAllFiles(), f => f.RelativePath.EndsWith("top.sv", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(setup!.Files, f => f.FileRelativePath.EndsWith("top.sv", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(setup.GetAllFiles(), f => f.FileRelativePath.EndsWith("top.sv", StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>
@@ -217,16 +217,16 @@ namespace SystemVerilogLanguageServer.Tests
                 endmodule
                 """);
 
-            pluginVerilog.Data.SimulationSetup? setup = pluginVerilog.Data.SimulationSetup.Create(top);
+            SystemVerilogCore.Data.SimulationSetup? setup = SystemVerilogCore.Data.SimulationSetup.Create(top);
             Assert.NotNull(setup);
 
-            Assert.Contains(setup!.Files, f => f.RelativePath.EndsWith("mypkg.sv", StringComparison.OrdinalIgnoreCase));
-            Assert.Contains(setup.Files, f => f.RelativePath.EndsWith("packet.sv", StringComparison.OrdinalIgnoreCase));
-            Assert.Contains(setup.ImportFiles, f => f.RelativePath.EndsWith("mypkg.sv", StringComparison.OrdinalIgnoreCase));
-            Assert.Contains(setup.ClassFiles, f => f.RelativePath.EndsWith("packet.sv", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(setup!.Files, f => f.FileRelativePath.EndsWith("mypkg.sv", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(setup.Files, f => f.FileRelativePath.EndsWith("packet.sv", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(setup.ImportFiles, f => f.FileRelativePath.EndsWith("mypkg.sv", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(setup.ClassFiles, f => f.FileRelativePath.EndsWith("packet.sv", StringComparison.OrdinalIgnoreCase));
             // the definition files must reach the compile list of the backend
-            Assert.Contains(setup.GetAllFiles(), f => f.RelativePath.EndsWith("mypkg.sv", StringComparison.OrdinalIgnoreCase));
-            Assert.Contains(setup.GetAllFiles(), f => f.RelativePath.EndsWith("packet.sv", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(setup.GetAllFiles(), f => f.FileRelativePath.EndsWith("mypkg.sv", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(setup.GetAllFiles(), f => f.FileRelativePath.EndsWith("packet.sv", StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>
@@ -258,21 +258,21 @@ namespace SystemVerilogLanguageServer.Tests
                 """);
 
             // "first" has no dependencies, "second" instances leaf
-            pluginVerilog.Data.SimulationSetup? first =
-                pluginVerilog.Data.SimulationSetup.Create(top, "first");
+            SystemVerilogCore.Data.SimulationSetup? first =
+                SystemVerilogCore.Data.SimulationSetup.Create(top, "first");
             Assert.NotNull(first);
             Assert.Equal("first", first!.TopName);
-            Assert.DoesNotContain(first.Files, f => f.RelativePath.EndsWith("leaf.sv", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(first.Files, f => f.FileRelativePath.EndsWith("leaf.sv", StringComparison.OrdinalIgnoreCase));
 
-            pluginVerilog.Data.SimulationSetup? second =
-                pluginVerilog.Data.SimulationSetup.Create(top, "second");
+            SystemVerilogCore.Data.SimulationSetup? second =
+                SystemVerilogCore.Data.SimulationSetup.Create(top, "second");
             Assert.NotNull(second);
             Assert.Equal("second", second!.TopName);
-            Assert.Contains(second.Files, f => f.RelativePath.EndsWith("leaf.sv", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(second.Files, f => f.FileRelativePath.EndsWith("leaf.sv", StringComparison.OrdinalIgnoreCase));
 
             // an unknown building block is refused instead of silently walking
             // the first block
-            Assert.Null(pluginVerilog.Data.SimulationSetup.Create(top, "does_not_exist"));
+            Assert.Null(SystemVerilogCore.Data.SimulationSetup.Create(top, "does_not_exist"));
         }
     }
 }
