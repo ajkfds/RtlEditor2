@@ -86,7 +86,7 @@
 
 ## 進行中タスク (最新)
 
-- **Stage S: SystemVerilogLanguageServer から pluginVerilog / CodeEditor2 への参照を削除 (S-3a 完了)**
+- **Stage S: SystemVerilogLanguageServer から pluginVerilog / CodeEditor2 への参照を削除 (S-3b 完了)**
   - ユーザ指示: `SystemVerilogLanguageServerからpluginVerilog, CodeEditor2への参照を削除する検討を進めたい。
     ProjectPropertyに相当する設定はVerilogCore内のProjectごとの設定として持たせられるはず。
     RtlEditor側からはProjectProertyの内容をそこに委譲する形で問題ないはず。`
@@ -132,14 +132,27 @@
     | `ParserWarningTests.TaskReferencingOuterSignal_IsReported` | 同上 (task 版) |
     - **切り分け (実測)**: S-3a の変更を `git stash` しても**同じ 2 件が失敗**することを確認 → 本変更は無関係
     - 対応方針: テストの期待文字列を新メッセージに合わせる (別タスク)。`DataObjectReference.cs` / `RuleSet.cs` / `WordPointer.cs` は**ユーザ変更のためコミットから除外**
-  - **コミット**: SystemVerilogCore `2f02aeb` / CodeEditor2VerilogPlugin `722e21c` / メイン (submodule pointer + state.md)
-  - **残り (S-3b 以降)**
+  - **★ S-3b 完了: `VerilogProjectSettings` を新設し、`ProjectProperty` を委譲へ** (ビルド 0 errors、sv-tests **1028 合格**)
+    | 変更 | 内容 |
+    |---|---|
+    | `SystemVerilogCore/Verilog/VerilogProjectSettings.cs` (新規, 612 行) | `IVerilogProjectSettings` + `IVerilogParserSettings` の具象。名前空間 / Macros / SystemTask 表 / AnnotationCommands / RuleSet + スキャン / ライブラリスパス / `GetInstancedBuildingBlock` / `Setup` / `Write` |
+    | ルールスキャンのホスト依存 | `RootPathProvider` (`Func<string?>`) / `RelativePathProvider` (`Func<string,string>`) に外出し。**editor の `Project` を名指ししない** |
+    | autocomplete 4 メンバ | `ModuleInstanceCandidateFactory` / `KeywordCandidateFactory` / `KeywordCandidateAppender` / `AutoCompleteTargetResolver` の **フック**として公開。既定は「plain な keyword 候補のみ」なので LSP はコード不要 |
+    | `ProjectProperty` (942 → 354 行) | 名前空間 / Macros / 表 / RuleSet / ライブラリスパス / `GetInstancedBuildingBlock` を **core へ委譲**。`Setup` / `InitializePropertyForm` / autocomplete 4 メンバ / `SnippetSetup` は editor に残す |
+    | `CompileOption` | core の値を読み書き (永続化対象は core 側) |
+    - **★ 踏んだ罠 1: `EnsureRuleSetsLoaded` の再入でスタックオーバーフロー**
+      - 当初 `scannedRootPath` をスキャン**完了後**に設定していたため、スキャン中（`RefreshRuleSets` が各ファイルを読む間）に `GetRuleSet` → `EnsureRuleSetsLoaded` が再入し、`sv_tests` (1000 ファイル超) で**無限再帰 → Stack overflow**
+      - 修正: `scannedRootPath` をスキャン**前**に設定し、fast path (ロック外の読み取り) を追加。スキャンは best-effort なので途中で失敗しても既定値に戻るだけ
+      - **実測**: 修正前は `Stack overflow` (ExitCode -1073741571) / 修正後 **1028 合格・4 秒** (以前は 22 秒。スキャンが 1 回だけになった副次効果)
+    - **★ 踏んだ罠 2: `ProjectProperty` の置換範囲が分散していた**
+      - ルールセット機構 (L193-444) / ライブラリ・注釈 (L491-496) / 名前空間・表 (L547-601) の **3 ブロックに分散**していたため、1 つの範囲置換では旧定義が残り 17 件の CS0102/CS0111 になった
+      - 対処: 一時ツールで「シグネチャ行でメンバーを削除 → 指定位置に委譲ブロックを挿入」する方式に変更
+  - **コミット**: SystemVerilogCore `2f02aeb` (S-3a) `5c97da8` (S-3b) / CodeEditor2VerilogPlugin `722e21c` (S-3a) `a0c6157` (S-3b) / メイン (submodule pointer + state.md)
+  - **残り (S-3c 以降)**
     | 段 | 内容 |
     |---|---|
-    | **S-3b** | `VerilogProjectSettings` 骨格 + 名前空間 / Macros / ライブラリスパス / `GetInstancedBuildingBlock` を移設 |
-    | **S-3c** | `RuleSet` スキャンを移設 (`RootPath` / `GetRelativePath` をプロバイダ化) |
-    | **S-3d** | `Setup` を `SystemVerilogCore` へ。`ProjectProperty.Setup` は core の `Setup` へ委譲 |
-    | **S-3e** | `ProjectProperty` を薄いラッパに整理 |
+    | **S-3c** | `Setup` を `SystemVerilogCore` へ寄せる残り (`ProjectProperty.Setup` の実体を core の `VerilogProjectSettingsSetup` に委譲) |
+    | **S-3d** | `ProjectProperty` を薄いラッパに整理 (委譲のみ残す) |
     | **S-1** | 死んだコード削除 (`CreateDescriptor(Data.Item)` 系 9 メソッド) |
     | **S-2** | `GetTokenLength` の `CodeDocument` キャストを `IVerilogTextDocument` に |
     | **S-4〜S-7** | `InMemoryProject.Settings` 自前実装 → `pluginVerilog.Plugin` / `ProjectProperty` 登録削除 → csproj の ProjectReference 削除 |
