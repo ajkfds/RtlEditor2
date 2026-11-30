@@ -86,6 +86,64 @@
 
 ## 進行中タスク (最新)
 
+- **Stage S: SystemVerilogLanguageServer から pluginVerilog / CodeEditor2 への参照を削除 (S-3a 完了)**
+  - ユーザ指示: `SystemVerilogLanguageServerからpluginVerilog, CodeEditor2への参照を削除する検討を進めたい。
+    ProjectPropertyに相当する設定はVerilogCore内のProjectごとの設定として持たせられるはず。
+    RtlEditor側からはProjectProertyの内容をそこに委譲する形で問題ないはず。`
+    → `S-3 SystemVerilogCoreに移します。` / `SetupはSystemVerilogCoreに必要です。
+    RtlEditor側のSetupは内部変数自体をSystemVerilogCore内のSetupに実態を委譲します。` / `Dictionaryのままで進めて`
+  - **着手前の実測 (推測ではない)**
+    | 計測 | 結果 |
+    |---|---|
+    | LSP の `pluginVerilog.*` 実コード | **5 箇所** (すべて `InMemorySystemVerilogCore.cs` の `InMemoryProject` コンストラクタ = `Plugin().Register()` / `Plugin.StaticID` / `ProjectProperty` 登録) |
+    | LSP の `CodeEditor2.*` 実コード | **20 箇所** (うち **10 箇所は死んだコード**) |
+    | 死んだコードの実体 | `CreateDescriptor(CodeEditor2.Data.Item)` は**呼び出し元 0**。その配下の `DescribeItem` / `ResolveItemUri` / `CanExpand` / `GetInstantiatingItem` / `ResolveItemIcon` / `ResolveItemBadge` / `ResolveItemIconColor` / `ResolveItemAbsolutePath` も**すべて `CreateDescriptor` からのみ** |
+    | 実際に動いている階層経路 | `CreateTreeNodeDescriptor(IVerilogTreeNode)` (L1527) で、既に `SystemVerilogCore` の型だけで完結 |
+    | LSP の `CoreBridge.*` | **すべて経緯コメント**。実呼び出し 0 (LSP は `SystemVerilogCore.Parsing.ParseEngine` / `Snippets.SnippetProvider` / `Menus.*` を直接使う) |
+    | plugin の `CoreBridge/` | `ParseEngine.cs` (薄い委譲) と `ToolMenuCatalog.cs` の **2 ファイルのみ** |
+  - **`ProjectProperty` の内訳 (941 行)**
+    | 区分 | 内容 | 移設先 |
+    |---|---|---|
+    | 名前空間 / Macros / RuleSet / ライブラリスパス | `IVerilogProjectSettings` + `IVerilogParserSettings` に既に契約あり | SystemVerilogCore (S-3b/c) |
+    | `SystemTaskParsers` / `SystemFunctions` | **約 350 行のデータ表** (L585-937) | SystemVerilogCore (**S-3a 完了**) |
+    | `.rule.yaml` スキャン | `project.RootPath` / `project.GetRelativePath` のみ依存 | SystemVerilogCore (S-3c) |
+    | autocomplete 4 メンバ | `EditorSnippets` / `EditorAutoComplete` / `AutoComplete` を参照 | **editor 固有** (残す) |
+    | `Setup` (JSON 直列化) / `InitializePropertyForm` | `CodeEditor2.Data.ProjectProperty.Setup` 依存 | SystemVerilogCore (S-3d) / editor |
+  - **★ 問題 2 (`Setup`) の実測結果 (ユーザ判断で「SystemVerilogCore に置く」に確定)**
+    | 実測 | 結果 |
+    |---|---|
+    | `ProjectProperty.Setup` の中身 | `ID` (= `Plugin.StaticID`) / `test` (**未参照**) / `CompileOption` (UI のみ) の **3 つだけ** |
+    | 名前空間 / Macros / RuleSet の保存 | **されていない** (フィールドは既定値で作られるだけ) |
+    | 直列化の仕組み | `Solution.ProjectPropertyJsonConverter` が `ID` で `Global.ProjectPropertyDeserializers[id]` にディスパッチ |
+    | ライフサイクル | `Project.CreateSetup` → `Setup(projectProperty)` → `Write` / 復元は `DeserializeSetup` → `Project.CreateAsync(setup)` → `Plugin.projectCreated` → `new ProjectProperty(project, setup)` |
+  - **★ S-3a 完了: `SystemTaskCatalog` を新設し、既定表を移設** (ビルド 0 errors、sv-tests 1028 合格)
+    | 変更 | 内容 |
+    |---|---|
+    | `SystemVerilogCore/Verilog/SystemTaskCatalog.cs` (新規, 303 行) | `CreateSystemTaskParsers()` / `CreateSystemFunctions()`。**既定表の単一情報源** |
+    | `ProjectProperty.SystemTaskParsers` | `SystemVerilogCore.Verilog.SystemTaskCatalog.CreateSystemTaskParsers()` を返す (型は `Dictionary` のまま) |
+    | `ProjectProperty.SystemFunctions` | 同上 (`CreateSystemFunctions()`) |
+    | 削除 | リテラル表 **347 行** (`ProjectProperty` 942 → 598 行) |
+    - **`Dictionary` のまま公開**: ユーザ指示どおり。ホストが独自エントリを追加できる可変性を維持
+    - **改行コードの罠を回避**: 一時ツールで `File.ReadAllBytes` + `'\n'` 分割を使い、`File.ReadAllLines` の CRLF 正規化による全行差分を防いだ
+  - **★ 既知の失敗 2 件 (本タスクとは無関係・ユーザの未コミット変更が原因)**
+    | 失敗 | 原因 |
+    |---|---|
+    | `ParserWarningTests.FunctionReferencingOuterSignal_IsReported` | `SystemVerilogCore/Verilog/DataObjectReference.cs` が `AddWarning("...referenced from a function without a port")` → `ApplyRule(word.RuleSet.ExternalFunctionDataObjectIsReferencedWithoutPort)` に変更され、メッセージが `external function dataobject is regerenced without port` になった。テストは旧文字列を期待 |
+    | `ParserWarningTests.TaskReferencingOuterSignal_IsReported` | 同上 (task 版) |
+    - **切り分け (実測)**: S-3a の変更を `git stash` しても**同じ 2 件が失敗**することを確認 → 本変更は無関係
+    - 対応方針: テストの期待文字列を新メッセージに合わせる (別タスク)。`DataObjectReference.cs` / `RuleSet.cs` / `WordPointer.cs` は**ユーザ変更のためコミットから除外**
+  - **コミット**: SystemVerilogCore `2f02aeb` / CodeEditor2VerilogPlugin `722e21c` / メイン (submodule pointer + state.md)
+  - **残り (S-3b 以降)**
+    | 段 | 内容 |
+    |---|---|
+    | **S-3b** | `VerilogProjectSettings` 骨格 + 名前空間 / Macros / ライブラリスパス / `GetInstancedBuildingBlock` を移設 |
+    | **S-3c** | `RuleSet` スキャンを移設 (`RootPath` / `GetRelativePath` をプロバイダ化) |
+    | **S-3d** | `Setup` を `SystemVerilogCore` へ。`ProjectProperty.Setup` は core の `Setup` へ委譲 |
+    | **S-3e** | `ProjectProperty` を薄いラッパに整理 |
+    | **S-1** | 死んだコード削除 (`CreateDescriptor(Data.Item)` 系 9 メソッド) |
+    | **S-2** | `GetTokenLength` の `CodeDocument` キャストを `IVerilogTextDocument` に |
+    | **S-4〜S-7** | `InMemoryProject.Settings` 自前実装 → `pluginVerilog.Plugin` / `ProjectProperty` 登録削除 → csproj の ProjectReference 削除 |
+
 - **Stage R: RtlEditor 側から SystemVerilogCore へ接続 (設計完了・実装未着手)**
   - ユーザ指示: `RtlEditor側からの接続を検討したいです。pluginVerilogは現状のSystemVerilogCoreに実装を委譲し、
     中継用のobjectだけ持ちます。pluginVerilogはVerilogFileのItemを保持しますが、
