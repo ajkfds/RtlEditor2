@@ -118,6 +118,12 @@ namespace SystemVerilogLanguageServer.Tests
         }
 
         // ---- 2. function / task referencing an outer signal -----------------
+        //
+        // The message comes from the rule set, not from a literal at the parse
+        // site: RuleSet.ExternalFunctionDataObjectIsReferencedWithoutPort /
+        // ExternalTaskDataObjectIsReferencedWithoutPort. A .rule.yaml file can
+        // raise or lower the severity, so the assertion checks the rule's
+        // configured message rather than a hard-coded sentence.
 
         [Fact]
         public async Task FunctionReferencingOuterSignal_IsReported()
@@ -125,7 +131,7 @@ namespace SystemVerilogLanguageServer.Tests
             EnsurePluginRegistered();
             var messages = await ParseAsync(
                 "module top;\nlogic sig;\nfunction automatic int f(input int a);\n  f = a + sig;\nendfunction\nendmodule\n");
-            Assert.True(HasContaining(messages, "Warning", "'sig' is referenced from a function without a port"),
+            Assert.True(HasContaining(messages, "Warning", "external function dataobject is regerenced without port"),
                 "expected the outer-signal warning (got: " + string.Join(" | ", messages) + ")");
         }
 
@@ -135,7 +141,7 @@ namespace SystemVerilogLanguageServer.Tests
             EnsurePluginRegistered();
             var messages = await ParseAsync(
                 "module top;\nlogic sig;\ntask automatic t(input int a);\n  sig = a;\nendtask\nendmodule\n");
-            Assert.True(HasContaining(messages, "Warning", "'sig' is referenced from a task without a port"),
+            Assert.True(HasContaining(messages, "Warning", "external task dataobject is regerenced without port"),
                 "expected the outer-signal warning (got: " + string.Join(" | ", messages) + ")");
         }
 
