@@ -86,6 +86,39 @@
 
 ## 進行中タスク (最新)
 
+- **Stage T: プロジェクト設定を `.setup.yaml` に書き出す仕様へ (T-1 完了: LSP の読み込み)**
+  - ユーザ指示: `Setupを".setup.yaml"に書き出す仕様に変更していきたい。
+    まずはLSP側でworkspace rootに置かれた.setup.yamlを読んで保持値に反映する、機構を作りたい`
+  - **★ T-1 完了: `.setup.yaml` の読み書きを `VerilogProjectSettings` に実装** (ビルド 0 errors、テスト **1305 合格 / 0 失敗**)
+    | 追加 (SystemVerilogCore/Verilog/VerilogProjectSettings.cs) | 内容 |
+    |---|---|
+    | `SetupFileName` (const) | `".setup.yaml"`。先頭のドットで一覧の邪魔をせず、二重拡張子で「設定である / YAML である」を示す |
+    | `LoadSetupFile(rootPath, out errorMessage)` | `<root>/.setup.yaml` を読み `ApplySetup` で反映。**ファイル無しは false (正常)** |
+    | `ParseSetupYaml(yamlText, out errorMessage)` | YAML 本体の解析。**壊れた YAML は null を返し設定を変更しない** (半分だけ適用するより既定値の方がまし) |
+    | `ToSetupYaml()` | 書き出し用の YAML 本文 (ラウンドトリップ可能) |
+    - 形式: **camelCase** (`compileOption:`) + `IgnoreUnmatchedProperties` — 新しいビルドが書いた未知キーを旧ビルドが拒否しないため
+  - **LSP 側の配線** (`InMemoryProject.SetPluginRootPath`)
+    - `_setupLoaded` フラグを新設し、**最初に判明した root** から 1 回だけ読む (2 つ目のワークスペースフォルダが 1 つ目の設定を上書きしない)
+    - **罠**: 当初 `WorkspaceRoots.Count == 0` で「最初の root か」を判定したが、**呼び出し元 (`LoadWorkspaceFiles`) が先に root を追加する**ため常に false になり読み込まれなかった。フラグに変更して解決
+    - 壊れたファイルは `Console.Error` に出す (このホストの `IVerilogDiagnosticLog` は null のため)
+  - **回帰テスト新設** (`SystemVerilogLanguageServer.Tests/SetupFileTests.cs`, 5 件)
+    | テスト | 内容 |
+    |---|---|
+    | `SetupFile_IsReadIntoTheProjectSettings` | `compileOption: "-g2012 -Wall"` が `Settings.CompileOption` に入る |
+    | `WithoutSetupFile_SettingsKeepTheirDefaults` | ファイル無しは既定値のまま |
+    | `MalformedSetupFile_LeavesTheDefaults` | 壊れた YAML でも例外にせず既定値のまま |
+    | `SetupYaml_RoundTrips` | `ToSetupYaml` → `ParseSetupYaml` で値が一致 |
+    | `UnknownKeys_AreIgnored` | 未知キーがあっても既知キーは反映 |
+  - **コミット**: SystemVerilogCore `ff5f6c3` / SystemVerilogLanguageServer `f8f12d8` / メイン (submodule pointer + state.md)
+  - **Next (T-2 以降・未着手)**
+    | 段 | 内容 |
+    |---|---|
+    | **T-2** | `VerilogProjectSettingsSetup` を `.setup.yaml` の形に拡張 (現状は `ID` / `CompileOption` のみ。ルール severity・注釈語・ライブラリパス等を載せるか要判断) |
+    | **T-3** | editor 側の `ProjectProperty.Setup` を `.setup.yaml` に置き換える (`Solution` の JSON 経路を残すか併存か要判断) |
+    | **T-4** | `.setup.yaml` の変更監視 (ファイル保存で再読込) |
+
+  ---
+
 - **Stage S 完了: SystemVerilogLanguageServer から pluginVerilog / CodeEditor2 への参照を削除 (S-1〜S-6 完了)**
 
   ## ★ 最終結果 (実測): LSP は Avalonia / CodeEditor2 / plugin に一切依存しない
