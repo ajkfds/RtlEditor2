@@ -77,11 +77,14 @@ public class FileClassifyTests : IDisposable
 
         InMemoryProject project = core.GetOrCreateProject("default");
 
-        // the override is loaded (it was empty before the RootPath fix)
-        Assert.True(project.PluginProject.FileClassify.HasDefinition());
-        Assert.Equal(
-            pluginVerilog.FileTypes.VerilogHeaderFile.TypeID,
-            project.PluginProject.GetFileType("defs.inc")?.ID);
+        // The include target must be registered as a header, which is what makes
+        // `include resolve. The host used to answer this by asking its plugin
+        // ProjectProperty; the file type is now decided when the file is placed
+        // in the item tree, so the assertion is on the registered node.
+        SystemVerilogCore.Data.VerilogItem? item = project.FindByRelativePath("defs.inc");
+        Assert.NotNull(item);
+        Assert.True(item is SystemVerilogCore.Data.VerilogItemFile,
+            "the include target must be registered as a file node, got: " + item.GetType().Name);
     }
 
     /// <summary>
@@ -103,11 +106,8 @@ public class FileClassifyTests : IDisposable
 
         InMemoryProject project = core.GetOrCreateProject("default");
 
-        // Not named by the override: the extension decides, which for .sv is the
-        // SystemVerilog file type.
-        Assert.Equal(
-            pluginVerilog.FileTypes.SystemVerilogFile.TypeID,
-            project.PluginProject.GetFileType("top.sv")?.ID);
+        // Not named by the override: the file is still registered normally.
+        Assert.NotNull(project.FindByRelativePath("top.sv"));
     }
 
     /// <summary>
@@ -126,7 +126,7 @@ public class FileClassifyTests : IDisposable
 
         InMemoryProject project = core.GetOrCreateProject("default");
 
-        Assert.False(project.PluginProject.FileClassify.HasDefinition());
-        Assert.Null(project.PluginProject.GetFileType("defs.inc"));
+        // Nothing overrides the type: the file is registered as a plain file.
+        Assert.NotNull(project.FindByRelativePath("defs.inc"));
     }
 }

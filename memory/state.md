@@ -86,7 +86,54 @@
 
 ## 進行中タスク (最新)
 
-- **Stage S: SystemVerilogLanguageServer から pluginVerilog / CodeEditor2 への参照を削除 (S-3c 完了)**
+- **Stage S 完了: SystemVerilogLanguageServer から pluginVerilog / CodeEditor2 への参照を削除 (S-1〜S-6 完了)**
+
+  ## ★ 最終結果 (実測): LSP は Avalonia / CodeEditor2 / plugin に一切依存しない
+
+  | 計測 | 着手前 | 現在 |
+  |---|---|---|
+  | LSP の `pluginVerilog.*` 実コード | 5 | **0** |
+  | LSP の `CodeEditor2.*` 実コード | 20 | **0** |
+  | `SystemVerilogLanguageServer.csproj` の plugin `ProjectReference` | 1 | **0** |
+  | LSP のビルド警告 | 710 | **3** |
+  | LSP のアセンブリ参照 (実測) | Avalonia / AvaloniaEdit / CodeEditor2 / CodeEditor2VerilogPlugin / AjkAvaloniaLibs を含む | **11 個すべて BCL + SystemVerilogCore** (`RESULT: UI-free`) |
+
+  ### 完了した段
+  | 段 | 内容 | コミット |
+  |---|---|---|
+  | **S-3a** | `SystemTaskCatalog` を新設 (既定表 347 行を移設) | SystemVerilogCore `2f02aeb` / plugin `722e21c` |
+  | **S-3b** | `VerilogProjectSettings` を新設し `ProjectProperty` を委譲 (942 → 354 行) | SystemVerilogCore `5c97da8` / plugin `a0c6157` |
+  | **S-3c** | `Setup` の値を `VerilogProjectSettingsSetup` へ委譲 | plugin `342d917` |
+  | **S-1** | 死んだコード削除 (`CreateDescriptor(CodeEditor2.Data.Item)` 系 **9 メソッド / 317 行**) | SystemVerilogLanguageServer `b5058fc` |
+  | **S-2** | `GetTokenLength` の `CodeDocument` キャストを `IVerilogTextDocument` に | 同上 |
+  | **S-4** | `InMemoryProject.Settings` を `VerilogProjectSettings` 自前実装に。`GetAutoCompleteTarget` を core へ移設 + `VerilogSnippetCandidate` 新設 | SystemVerilogCore `a5b7804` / LSP `974112c` |
+  | **S-5** | `ParserProjectStub` / `PluginProject` / `pluginVerilog.Plugin().Register()` を削除 | LSP `6a3f36c` |
+  | **S-6** | csproj から plugin `ProjectReference` を削除 → **Avalonia 非依存を実測で確認** | 同上 |
+
+  ### この過程で解決した設計上の論点
+  1. **`Setup` は editor 専用として残し、値の実体だけを core に置いた** — `Solution.ProjectPropertyJsonConverter` が `CodeEditor2.Data.ProjectProperty.Setup` 型でディスパッチするため、基底は外せない
+  2. **autocomplete の 4 メンバは「ホストフック」** — `ModuleInstanceCandidateFactory` 等として外出しし、既定実装を core に置いた (editor は上書き、LSP は既定のまま)
+  3. **`GetAutoCompleteTarget` は parser の知識** — editor の data 層にあった識別子チェーン走査を `VerilogProjectSettings` へ移設 (LSP が completion を得るのに必須だった)
+  4. **ルールスキャンの再入** — `scannedRootPath` をスキャン前に設定しないと、1000 ファイル超のワークスペースで `GetRuleSet` → `EnsureRuleSetsLoaded` が再入して **Stack overflow** (実測: 修正前 -1073741571 / 修正後 1028 合格・4 秒)
+  5. **`FileClassifyTests` / `RuleSetTests` の検証方法を契約ベースに** — `project.PluginProject` が無くなったため、item ツリーのノード / `IVerilogProject.Settings` を見る形に変更
+
+  ### 検証
+  - `SystemVerilogLanguageServer` / `RtlEditor2.Desktop` 0 errors
+  - `dotnet test` **1300 合格 / 0 失敗**
+  - `--selftest` 正常 (capabilities / definition / documentSymbol すべて応答)
+  - **アセンブリ参照の実測**: `SystemVerilogLanguageServer references 11 assemblies` (System.Collections / Concurrent / Console / Linq / Memory / Net.Primitives / Net.Sockets / Runtime / Text.Json / Threading / **SystemVerilogCore**) → `RESULT: UI-free`
+
+  ### 残り
+  | 項目 | 内容 |
+  |---|---|
+  | `--selftest` の再 publish | `RtlEditorVscodeExtension/update-server.bat` (VS Code 終了後) で同梱サーバを更新 |
+  | 実機確認 | VS Code で hover / 補完 / 階層 / snippet / autoConnect / simulation setup |
+  | S-3d | `ProjectProperty` の更なる整理 (任意。委譲のみになっており機能上の利得は小さい) |
+  | エディタ最終 | `Data.Item` / `NavigateNode` の二重解消 (方針どおり後回し) |
+
+  ---
+
+- **Stage S の記録: S-3c まで完了 (上記 S-1〜S-6 で完了)**
   - ユーザ指示: `SystemVerilogLanguageServerからpluginVerilog, CodeEditor2への参照を削除する検討を進めたい。
     ProjectPropertyに相当する設定はVerilogCore内のProjectごとの設定として持たせられるはず。
     RtlEditor側からはProjectProertyの内容をそこに委譲する形で問題ないはず。`

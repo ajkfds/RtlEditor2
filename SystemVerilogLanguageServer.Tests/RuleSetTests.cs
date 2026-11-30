@@ -226,8 +226,11 @@ public class RuleSetTests : IDisposable
         CreateInitializedHandler(core);
 
         InMemoryProject project = core.GetOrCreateProject("default");
-        pluginVerilog.ProjectProperty property =
-            (pluginVerilog.ProjectProperty)project.PluginProject.ProjectProperties[pluginVerilog.Plugin.StaticID];
+        // The settings are the UI-free VerilogProjectSettings, so the rule lookup
+        // is asked of the project itself.
+        SystemVerilogCore.Verilog.IVerilogParserSettings property =
+            (SystemVerilogCore.Verilog.IVerilogParserSettings)
+            ((SystemVerilogCore.Projects.IVerilogProject)project).Settings!;
 
         Assert.Equal(SystemVerilogCore.Verilog.Rule.SeverityEnum.Error,
             property.GetRuleSet("src/top.sv").AssignmentBitwidthMismatch.Severity);
@@ -256,8 +259,9 @@ public class RuleSetTests : IDisposable
         CreateInitializedHandler(core);
 
         InMemoryProject project = core.GetOrCreateProject("default");
-        pluginVerilog.ProjectProperty property =
-            (pluginVerilog.ProjectProperty)project.PluginProject.ProjectProperties[pluginVerilog.Plugin.StaticID];
+        SystemVerilogCore.Verilog.IVerilogParserSettings property =
+            (SystemVerilogCore.Verilog.IVerilogParserSettings)
+            ((SystemVerilogCore.Projects.IVerilogProject)project).Settings!;
 
         Assert.Equal(SystemVerilogCore.Verilog.Rule.SeverityEnum.Error,
             property.GetRuleSet("legacy/leaf.sv").AssignmentBitwidthMismatch.Severity);
