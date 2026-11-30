@@ -86,7 +86,7 @@
 
 ## 進行中タスク (最新)
 
-- **Stage S: SystemVerilogLanguageServer から pluginVerilog / CodeEditor2 への参照を削除 (S-3b 完了)**
+- **Stage S: SystemVerilogLanguageServer から pluginVerilog / CodeEditor2 への参照を削除 (S-3c 完了)**
   - ユーザ指示: `SystemVerilogLanguageServerからpluginVerilog, CodeEditor2への参照を削除する検討を進めたい。
     ProjectPropertyに相当する設定はVerilogCore内のProjectごとの設定として持たせられるはず。
     RtlEditor側からはProjectProertyの内容をそこに委譲する形で問題ないはず。`
@@ -147,11 +147,18 @@
     - **★ 踏んだ罠 2: `ProjectProperty` の置換範囲が分散していた**
       - ルールセット機構 (L193-444) / ライブラリ・注釈 (L491-496) / 名前空間・表 (L547-601) の **3 ブロックに分散**していたため、1 つの範囲置換では旧定義が残り 17 件の CS0102/CS0111 になった
       - 対処: 一時ツールで「シグネチャ行でメンバーを削除 → 指定位置に委譲ブロックを挿入」する方式に変更
-  - **コミット**: SystemVerilogCore `2f02aeb` (S-3a) `5c97da8` (S-3b) / CodeEditor2VerilogPlugin `722e21c` (S-3a) `a0c6157` (S-3b) / メイン (submodule pointer + state.md)
-  - **残り (S-3c 以降)**
+  - **★ S-3c 完了: `ProjectProperty.Setup` の値を core へ委譲** (ビルド 0 errors、sv-tests **1028 合格**)
+    | 変更 | 内容 |
+    |---|---|
+    | `ProjectProperty.Setup` の値 | `VerilogProjectSettingsSetup` (core) を唯一の定義とし、`CompileOption` はそこへ転送 |
+    | `Setup.Write` | `JsonSerializer.Serialize(writer, core, typeof(VerilogProjectSettingsSetup), options)` — **保存される形を core が決める**ので設定と直列化が乖離しない |
+    | `Setup.ID` | `Plugin.StaticID` 固定 (読み取り専用化)。`Solution.ProjectPropertyJsonConverter` がこの `ID` でデシリアライザを引くため |
+    | 削除 | `public string test { get; set; } = "verilogTest";` (**参照元 0 件の死んだフィールド**を実測してから削除) |
+    - **基底 `CodeEditor2.Data.ProjectProperty.Setup` は残す**: `Solution.ProjectPropertyJsonConverter` がこの型でディスパッチするため、外すと editor の保存経路が壊れる。**値の実体だけを core に置く**形にした
+  - **コミット**: SystemVerilogCore `2f02aeb` (S-3a) `5c97da8` (S-3b) / CodeEditor2VerilogPlugin `722e21c` (S-3a) `a0c6157` (S-3b) `342d917` (S-3c) / メイン (submodule pointer + state.md)
+  - **残り (S-3d 以降)**
     | 段 | 内容 |
     |---|---|
-    | **S-3c** | `Setup` を `SystemVerilogCore` へ寄せる残り (`ProjectProperty.Setup` の実体を core の `VerilogProjectSettingsSetup` に委譲) |
     | **S-3d** | `ProjectProperty` を薄いラッパに整理 (委譲のみ残す) |
     | **S-1** | 死んだコード削除 (`CreateDescriptor(Data.Item)` 系 9 メソッド) |
     | **S-2** | `GetTokenLength` の `CodeDocument` キャストを `IVerilogTextDocument` に |
