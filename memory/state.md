@@ -86,6 +86,28 @@
 
 ## 進行中タスク (最新)
 
+- **ビルド不能の修復: `SystemVerilogCore` のプロジェクト参照パスが 1 階層深すぎた** (ビルド 0 errors、テスト **1310 合格 / 0 失敗**)
+  - 報告されたエラー: `プロジェクト 'D:\Document\RtlEditor2\SystemVerilogCore\SystemVerilogCore\SystemVerilogCore.csproj' が見つかりません`
+  - **原因 (実測)**: `CodeEditor2IcarusVerilogPlugin.csproj` L39 と `CodeEditor2VivadoPlugin.csproj` L43 が
+    `..\..\SystemVerilogCore\SystemVerilogCore\SystemVerilogCore.csproj` を参照していた (**`SystemVerilogCore` が 1 つ多い**)。
+    正しくは `..\..\SystemVerilogCore\SystemVerilogCore.csproj`
+    | 計測 | 結果 |
+    |---|---|
+    | 誤ったパスを参照する `.csproj` | **2 件** (Icarus / Vivado) |
+    | 正しいパスを参照する `.csproj` | 4 件 (CodeEditor2 / CodeEditor2VerilogPlugin / SystemVerilogLanguageServer / Tests) |
+    | `SystemVerilogCore/SystemVerilogCore/` | **空ディレクトリ** (`git status --ignored` で `!!`) — 過去の作業で残った複製の痕跡。削除済み |
+  - **★ 同時に修復した別のビルドエラー**: `CodeEditor2MarkdownPlugin/Data/MarkdownFile.cs`
+    - `CreateNode()` を override していたが、**そのメソッドはデータ層から削除済み** (UI 型を名指ししないため) → `CS0115`
+    - `NavigatePanelNode` プロパティも削除済み → `CS0103`
+    - 対処: `CreateNode()` を削除し、`Plugin.Register()` で `NavigateNodeFactory.Register<Data.MarkdownFile>` を呼ぶ。
+      `StartAsyncPreviewUpdate` は `NavigateNodeFactory.GetNode(this)` でノードを引く形に
+  - **コミット**: CodeEditor2IcarusVerilogPlugin `d873819` / CodeEditor2VivadoPlugin `f29acbf` / メイン (submodule pointer + state.md)
+  - **教訓**: サブモジュール境界のパスは**相対階層を数え間違えやすい**。`dotnet build RtlEditor2.sln` は
+    サブモジュール内の `.csproj` も解決するので、**ソリューション全体でビルドして初めて出る**。
+    個別プロジェクトのビルドだけでは検出できない
+
+  ---
+
 - **Stage T: プロジェクト設定を `.setup.yaml` に書き出す仕様へ (T-4 完了: 変更監視)**
   - ユーザ指示 (T-4): `進めて`
   - **★ T-4 完了: `.setup.yaml` の変更を両ホストで拾う** (ビルド 0 errors、テスト **1310 合格 / 0 失敗**)
