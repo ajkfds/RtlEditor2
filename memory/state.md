@@ -86,6 +86,40 @@
 
 ## 進行中タスク (最新)
 
+- **Stage T 完了: プロジェクト設定は `.setup.yaml` が本命 (T-6 完了: solution からの重複を除去)**
+  - ユーザ指示 (T-6): `続けて` (T-3 で `\`.setup.yamlを本命にして\`` の仕上げ)
+  - **★ T-6 完了: `.setup.yaml` を持つ設定は solution ファイルに書かない** (ビルド 0 errors、テスト **1310 合格 / 0 失敗**)
+    | 変更 (`CodeEditor2.Data.Project.Setup` コンストラクタ) | 内容 |
+    |---|---|
+    | `.setup.yaml` を持つ property | **solution の JSON に書かない** (`IVerilogSetupFileSettings` を実装しているものは `continue`) |
+    | それ以外の property | 従来どおり solution に書く (他プラグインの独自設定が保存先を失わない) |
+    - **理由**: 同じ値を 2 つのファイルに書くと必ずドリフトする。`.setup.yaml` はソースの隣にあり、**checkout が持ち歩き**、**solution ファイルを持たない VS Code ホストも読む**ので、こちらを正とする
+    - **復元経路は成立している**: `Solution.LoadSetup` → `Project.CreateAsync(setup)` → `initProjectAsync` → **`project.LoadSetupFile()`**。JSON に設定が無くても `.setup.yaml` から入る
+  - **★ 実測: solution の JSON 経路を完全には消せない**
+    | 用途 | 判断 |
+    |---|---|
+    | `Name` / `RootPath` / `LocalFileCasheEnable` / `LocalFileCashePath` | **必要** (プロジェクトの一覧と所在。`.setup.yaml` は「その場所に何があるか」しか言わない) |
+    | `ProjectProperties` の辞書 | **必要** (他プラグインの設定。`IVerilogSetupFileSettings` を持たない property はここが唯一の保存先) |
+    | Verilog 設定 | **`.setup.yaml` のみ** (T-6 で除去) |
+  - **コミット**: CodeEditor2 `c37bb6f` / メイン (submodule pointer + state.md)
+  - **Stage T の総括**
+    | 段 | 内容 | 状態 |
+    |---|---|---|
+    | T-1 | `.setup.yaml` の読み込み (LSP) | 完了 |
+    | T-2 | plugin が section を登録できる機構 | 完了 |
+    | T-3 | `.setup.yaml` を本命に (editor も読み書き) | 完了 |
+    | T-4 | 変更監視 (両ホスト) | 完了 |
+    | T-5 | plugin section の実装 | **対象なし** (Icarus / Vivado に `ProjectProperty` が無い) |
+    | T-6 | solution からの重複除去 | 完了 |
+  - **Next**
+    | 項目 | 内容 |
+    |---|---|
+    | 実機確認 | editor で `.setup.yaml` を編集 → 設定反映 / VS Code で同ファイルを編集 → 診断更新 |
+    | 実機確認 | solution を保存 → `.setup.yaml` が書かれ、JSON に Verilog 設定が入らないこと |
+    | 同梱サーバ | `RtlEditorVscodeExtension/update-server.bat` で publish 更新 (VS Code 終了後) |
+
+  ---
+
 - **ビルド不能の修復: `SystemVerilogCore` のプロジェクト参照パスが 1 階層深すぎた** (ビルド 0 errors、テスト **1310 合格 / 0 失敗**)
   - 報告されたエラー: `プロジェクト 'D:\Document\RtlEditor2\SystemVerilogCore\SystemVerilogCore\SystemVerilogCore.csproj' が見つかりません`
   - **原因 (実測)**: `CodeEditor2IcarusVerilogPlugin.csproj` L39 と `CodeEditor2VivadoPlugin.csproj` L43 が
