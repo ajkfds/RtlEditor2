@@ -53,8 +53,10 @@ public class SetupFileTests : IDisposable
     [Fact]
     public void SetupFile_IsReadIntoTheProjectSettings()
     {
+        // The file is a map of section id to body; the core's section is keyed by
+        // its ID ("Verilog").
         File.WriteAllText(Path.Combine(_root, ".setup.yaml"),
-            "compileOption: \"-g2012 -Wall\"\n");
+            "Verilog:\n  compileOption: \"-g2012 -Wall\"\n");
 
         InMemorySystemVerilogCore core = new();
         CreateHandler(core);
@@ -85,7 +87,7 @@ public class SetupFileTests : IDisposable
     public void MalformedSetupFile_LeavesTheDefaults()
     {
         File.WriteAllText(Path.Combine(_root, ".setup.yaml"),
-            "compileOption: [unclosed\n");
+            "Verilog:\n  compileOption: [unclosed\n");
 
         InMemorySystemVerilogCore core = new();
         CreateHandler(core);
@@ -107,26 +109,86 @@ public class SetupFileTests : IDisposable
         };
         string yaml = original.ToSetupYaml();
 
-        SystemVerilogCore.Verilog.VerilogProjectSettingsSetup? parsed =
-            SystemVerilogCore.Verilog.VerilogProjectSettings.ParseSetupYaml(yaml, out string? error);
+        // The written body carries the core's section under its id.
+        Assert.Contains("Verilog:", yaml);
 
+        // Reload through the instance: its own section is this object, so each
+        // settings object stays independent of the others.
+        SystemVerilogCore.Verilog.VerilogProjectSettings reloaded = new();
+        Assert.True(reloaded.ApplySetupYaml(yaml, out string? error));
         Assert.Null(error);
-        Assert.NotNull(parsed);
-        Assert.Equal("-g2012", parsed!.CompileOption);
+        Assert.Equal("-g2012", reloaded.CompileOption);
     }
 
     /// <summary>
-    /// An unknown key is ignored rather than rejecting the file: a settings file
-    /// written by a newer build must still configure what this build understands.
+    /// An unknown key inside a section is ignored rather than rejecting the file:
+    /// a settings file written by a newer build must still configure what this
+    /// build understands.
     /// </summary>
     [Fact]
     public void UnknownKeys_AreIgnored()
     {
         SystemVerilogCore.Verilog.VerilogProjectSettingsSetup? parsed =
-            SystemVerilogCore.Verilog.VerilogProjectSettings.ParseSetupYaml(
+            SystemVerilogCore.Verilog.VerilogProjectSettings.ParseCoreSetupYaml(
                 "compileOption: \"-g2012\"\nfutureOption: 1\n", out string? error);
 
         Assert.Null(error);
         Assert.Equal("-g2012", parsed!.CompileOption);
+    }
+
+    /// <summary>
+    /// A section id nobody registered is ignored: a file written by a build with
+    /// more plugins must still load.
+    /// </summary>
+    [Fact]
+    public void UnknownSection_IsIgnored()
+    {
+        SystemVerilogCore.Verilog.VerilogProjectSettings settings = new();
+        Assert.True(settings.ApplySetupYaml(
+            "Verilog:\n  compileOption: \"-g2012\"\nNotInstalledPlugin:\n  a: 1\n",
+            out string? error));
+        Assert.Null(error);
+        Assert.Equal("-g2012", settings.CompileOption);
+    }
+
+    /// <summary>
+    /// A plugin adds its settings by registering a section; the core's own
+    /// section is unaffected, and the plugin's value is applied from the same
+    /// file.
+    /// </summary>
+    [Fact]
+    public void PluginSection_IsAppliedAlongsideTheCoreSection()
+    {
+        ProbeSection probe = new();
+        SystemVerilogCore.Verilog.VerilogSetupSections.Register(probe);
+        try
+        {
+            SystemVerilogCore.Verilog.VerilogProjectSettings settings = new();
+            Assert.True(settings.ApplySetupYaml(
+                "Verilog:\n  compileOption: \"-g2012\"\nProbe:\n  value: 42\n",
+                out string? error));
+            Assert.Null(error);
+            Assert.Equal("-g2012", settings.CompileOption);
+            Assert.Equal("42", probe.Value);
+        }
+        finally
+        {
+            SystemVerilogCore.Verilog.VerilogSetupSections.Unregister(probe.ID);
+        }
+    }
+
+    /// <summary>A plugin-style section: owns its own body and its own type.</summary>
+    private sealed class ProbeSection : SystemVerilogCore.Verilog.IVerilogSetupSection
+    {
+        public string ID => "Probe";
+        public string? Value { get; private set; }
+
+        public string? Load(string yaml)
+        {
+            Value = yaml.Contains("42") ? "42" : null;
+            return null;
+        }
+
+        public string? Save() => Value == null ? null : "value: " + Value;
     }
 }

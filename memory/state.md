@@ -86,7 +86,37 @@
 
 ## 進行中タスク (最新)
 
-- **Stage T: プロジェクト設定を `.setup.yaml` に書き出す仕様へ (T-1 完了: LSP の読み込み)**
+- **Stage T: プロジェクト設定を `.setup.yaml` に書き出す仕様へ (T-2 完了: plugin 拡張可能な section 機構)**
+  - ユーザ指示 (T-2): `RtlEditorのSetupがPluginによって増設できるように、setup.yamlも外部から増設できる機構にしたい。rule.yamlの内容は必要ない。`
+  - **★ T-2 完了: `.setup.yaml` を section 方式に (plugin が自分の設定を追加できる)** (ビルド 0 errors、テスト **1307 合格 / 0 失敗**)
+    | 新規 (`SystemVerilogCore/Verilog/VerilogSetupSection.cs`) | 内容 |
+    |---|---|
+    | `IVerilogSetupSection` | `ID` / `Load(yaml)` / `Save()`。**section が自分の本文と型を所有する**ので core は設定の型を知らない |
+    | `VerilogSetupSections.Register/Unregister/Clear/All` | plugin の登録口。同じ id は置換 (reload で重複しない) |
+    - **ファイル形式** (map of section id → body):
+      ```yaml
+      Verilog:
+        compileOption: "-g2012"
+      MyPlugin:
+        someOption: 1
+      ```
+    - `VerilogProjectSettings.ApplySetupYaml(yaml, out error)` / `ToSetupYaml()` をインスタンスメソッドに
+      - **core 自身の section は `this` に適用**し、他は registry の section へ渡す。**settings オブジェクト間で値が混ざらない** (当初 `VerilogSetupSections` に core の section を登録したため、2 つ目の `VerilogProjectSettings` を作ると 1 つ目の登録が上書きされ、テストが `Actual: ""` で落ちた)
+    - `ParseSetupSections` は **YamlStream (RepresentationModel)** で map を読み、各 body を再シリアライズして section へ渡す (core が型を知らないため)
+    - 未知の section id / 未知キーは**無視** (新しいビルドが書いたファイルを旧ビルドが拒否しない)
+    - **`rule.yaml` の内容は載せない** (ユーザ指示)。`VerilogProjectSettingsSetup` は `CompileOption` のみのまま
+  - **★ 罠: section id に `Name` (フォルダ名) を使っていた** — `InMemoryProject.Settings` が `ID = Name` にしていたため、`.setup.yaml` のキーが `Verilog` にならず読み込みが空振りした。**checkout ごとに変わる値は id に使えない** → `ID = "Verilog"` 固定に修正
+  - **回帰テスト** (`SetupFileTests`, 7 件): 読み込み / 既定値 / 壊れた YAML / ラウンドトリップ / 未知キー / **未知 section** / **plugin section が core section と並んで適用される**
+  - **コミット**: SystemVerilogCore `816b1b1` / SystemVerilogLanguageServer `4783e09` / メイン (submodule pointer + state.md)
+  - **Next (T-3 以降・未着手)**
+    | 段 | 内容 |
+    |---|---|
+    | **T-3** | editor 側の `ProjectProperty.Setup` を `.setup.yaml` に置き換える (`Solution` の JSON 経路と併存か置換か要判断) |
+    | **T-4** | plugin 側の section 実装 (Icarus / Vivado / AI など) と `.setup.yaml` の変更監視 |
+
+  ---
+
+- **Stage T (T-1): プロジェクト設定を `.setup.yaml` に書き出す仕様へ**
   - ユーザ指示: `Setupを".setup.yaml"に書き出す仕様に変更していきたい。
     まずはLSP側でworkspace rootに置かれた.setup.yamlを読んで保持値に反映する、機構を作りたい`
   - **★ T-1 完了: `.setup.yaml` の読み書きを `VerilogProjectSettings` に実装** (ビルド 0 errors、テスト **1305 合格 / 0 失敗**)
