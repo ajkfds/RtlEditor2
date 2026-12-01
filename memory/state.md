@@ -86,6 +86,27 @@
 
 ## 進行中タスク (最新)
 
+- **同梱サーバの publish 更新 + 実測: Avalonia 依存が消え 100.7 MB → 2.3 MB** (publish 成功、`--selftest` 正常)
+  - 背景: Stage S で `SystemVerilogLanguageServer` から plugin / CodeEditor2 への参照を削除したため、
+    **同梱サーバに Avalonia / SkiaSharp が入らなくなった**。publish して実測した
+  - **実測 (`dotnet publish ... -o RtlEditorVscodeExtension/server`)**
+    | 計測 | 以前 | 現在 |
+    |---|---|---|
+    | ファイル数 | 147〜148 | **10** |
+    | サイズ | 100.7 MB | **2.3 MB** |
+    | UI アセンブリ (Avalonia / SkiaSharp / AvaloniaEdit / CodeEditor2 / AjkAvaloniaLibs) | 含む | **なし** |
+    - 残る DLL: `SystemVerilogCore` / `SystemVerilogLanguageServer` / `System.Text.Json` / `System.Text.Encodings.Web` /
+      `System.IO.Pipelines` / `YamlDotNet` のみ
+  - **`--selftest` 正常**: capabilities (legend 14 token types) / definition / documentSymbol すべて応答
+  - **検証**: `dotnet build RtlEditor2.sln` **0 errors** (警告 359) / `dotnet test` **1310 合格 / 0 失敗**
+  - **★ 副次効果**: 以前 `server/` が 150 MB を超えると **VS Code の拡張開発ホストが exit code 134 で落ちる**
+    問題があった (`memory/vscode_extension_debugging.md`)。**2.3 MB になったのでこの制約は実質消滅**した。
+    `bundle-server.js` の prune は引き続き有効だが、**サイズ起因の起動失敗は今後起きない**
+  - **Next (実機確認)**: VS Code を Reload Window し、hover / 補完 / 階層 / snippet / autoConnect /
+    simulation setup が従来どおり動くこと。`server/` は `.gitignore` 対象のためコミット対象外
+
+  ---
+
 - **Stage T 完了: プロジェクト設定は `.setup.yaml` が本命 (T-6 完了: solution からの重複を除去)**
   - ユーザ指示 (T-6): `続けて` (T-3 で `\`.setup.yamlを本命にして\`` の仕上げ)
   - **★ T-6 完了: `.setup.yaml` を持つ設定は solution ファイルに書かない** (ビルド 0 errors、テスト **1310 合格 / 0 失敗**)
