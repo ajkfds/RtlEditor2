@@ -178,6 +178,72 @@ public class SetupFileTests : IDisposable
     }
 
     /// <summary>
+    /// A settings change on disk is picked up by
+    /// <c>workspace/didChangeWatchedFiles</c>, and the open documents are
+    /// re-parsed, so the new values take effect without reopening the file.
+    /// </summary>
+    [Fact]
+    public void WatchedSetupFileChange_ReloadsTheSettings()
+    {
+        File.WriteAllText(Path.Combine(_root, ".setup.yaml"),
+            "Verilog:\n  compileOption: \"-g2012\"\n");
+
+        InMemorySystemVerilogCore core = new();
+        LspHandler handler = CreateHandler(core);
+        InMemoryProject project = core.GetOrCreateProject("default");
+        Assert.Equal("-g2012", SettingsOf(project).CompileOption);
+
+        // the file changes on disk
+        File.WriteAllText(Path.Combine(_root, ".setup.yaml"),
+            "Verilog:\n  compileOption: \"-g2012 -Wall\"\n");
+
+        string changed = JsonSerializer.Serialize(new
+        {
+            changes = new[]
+            {
+                new { uri = new Uri(Path.Combine(_root, ".setup.yaml")).AbsoluteUri, type = 2 },
+            },
+        });
+        using JsonDocument doc = JsonDocument.Parse(changed);
+        handler.TryHandleNotification("workspace/didChangeWatchedFiles", doc.RootElement, default);
+
+        Assert.Equal("-g2012 -Wall", SettingsOf(project).CompileOption);
+    }
+
+    /// <summary>
+    /// A change to any other file must not re-read the settings: the rescan is
+    /// cheap, but reloading settings (and re-parsing every open document) for an
+    /// unrelated edit would not be.
+    /// </summary>
+    [Fact]
+    public void WatchedSourceFileChange_DoesNotReloadTheSettings()
+    {
+        File.WriteAllText(Path.Combine(_root, ".setup.yaml"),
+            "Verilog:\n  compileOption: \"-g2012\"\n");
+        File.WriteAllText(Path.Combine(_root, "top.sv"), "module top; endmodule\n");
+
+        InMemorySystemVerilogCore core = new();
+        LspHandler handler = CreateHandler(core);
+        InMemoryProject project = core.GetOrCreateProject("default");
+
+        // the settings file changes on disk, but the notification names another file
+        File.WriteAllText(Path.Combine(_root, ".setup.yaml"),
+            "Verilog:\n  compileOption: \"-g2012 -Wall\"\n");
+
+        string changed = JsonSerializer.Serialize(new
+        {
+            changes = new[]
+            {
+                new { uri = new Uri(Path.Combine(_root, "top.sv")).AbsoluteUri, type = 2 },
+            },
+        });
+        using JsonDocument doc = JsonDocument.Parse(changed);
+        handler.TryHandleNotification("workspace/didChangeWatchedFiles", doc.RootElement, default);
+
+        Assert.Equal("-g2012", SettingsOf(project).CompileOption);
+    }
+
+    /// <summary>
     /// The editor's project property writes and reads the same file, so a
     /// workspace's configuration survives a round trip through it.
     /// </summary>

@@ -86,7 +86,33 @@
 
 ## 進行中タスク (最新)
 
-- **Stage T: プロジェクト設定を `.setup.yaml` に書き出す仕様へ (T-3 完了: `.setup.yaml` を本命に)**
+- **Stage T: プロジェクト設定を `.setup.yaml` に書き出す仕様へ (T-4 完了: 変更監視)**
+  - ユーザ指示 (T-4): `進めて`
+  - **★ T-4 完了: `.setup.yaml` の変更を両ホストで拾う** (ビルド 0 errors、テスト **1310 合格 / 0 失敗**)
+    | ホスト | 変更 | 内容 |
+    |---|---|---|
+    | **LSP** | `LspHandler.HandleDidChangeWatchedFiles` | `TouchesSetupFile` で URI が `.setup.yaml` かを判定し、該当時だけ `ReloadSetupFiles()` |
+    | | `LspHandler.ReloadSetupFiles` | 全プロジェクトの `ReloadSetupFile()` → **開いている文書だけ** `Rebuild()` + `PushDiagnostics`。他は触ったときに遅延 re-parse (rescan の既存方針に合わせる) |
+    | | `InMemoryProject.ReloadSetupFile` | root の `.setup.yaml` を settings へ読み直す |
+    | **editor** | `Project.FileChanged` | `IsSetupFilePath` なら `LoadSetupFile()` して return (source file の `PostStatusCheck` には渡さない) |
+    - **settings 変更だけを特別扱いする理由**: 設定は severities / system task 表 / 注釈語を決めるので、**古い値で parse した結果は stale**。ソースファイルの変更 (内容の再読込) とは別の処理が要る
+    - **開いている文書だけ re-parse する理由**: それ以外は触られたときに遅延 parse される (rescan の既存方針)。全ファイルを re-parse すると大きいワークスペースで固まる
+  - **回帰テスト追加** (`SetupFileTests`, 10 件に)
+    | テスト | 内容 |
+    |---|---|
+    | `WatchedSetupFileChange_ReloadsTheSettings` | `.setup.yaml` の変更通知で値が更新される |
+    | `WatchedSourceFileChange_DoesNotReloadTheSettings` | **ソースファイル**の変更通知では設定を読み直さない (無関係な編集で全 re-parse しない) |
+  - **T-5 (plugin section) は対象なしと判明**: `CodeEditor2IcarusVerilogPlugin` / `CodeEditor2VivadoPlugin` に `ProjectProperty` が**存在しない** (実測)。`ExternalLibraries` は `.libraries.yaml` で別管理されており `.setup.yaml` の section には向かない。**section 機構は用意済みで、必要になった plugin が `VerilogSetupSections.Register` を呼ぶだけ**
+  - **コミット**: SystemVerilogLanguageServer `8e7d0f5` / CodeEditor2 `3835d16` / メイン (submodule pointer + state.md)
+  - **Next (T-6 以降・未着手)**
+    | 段 | 内容 |
+    |---|---|
+    | **T-6** | `Solution` の JSON 経路を縮小 (履歴 / プロジェクト一覧のみにし、設定は `.setup.yaml` だけにする) |
+    | **実機確認** | editor で `.setup.yaml` を編集 → 設定が反映されること / VS Code で同ファイルを編集 → 診断が更新されること |
+
+  ---
+
+- **Stage T (T-3): プロジェクト設定を `.setup.yaml` に書き出す仕様へ (`.setup.yaml` を本命に)**
   - ユーザ指示 (T-3): `すすめて` / `.setup.yamlを本命にして`
   - **★ T-3 完了: `.setup.yaml` を settings の本命の形式に** (ビルド 0 errors、テスト **1308 合格 / 0 失敗**)
     | 変更 | 内容 |
