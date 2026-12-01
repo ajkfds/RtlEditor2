@@ -177,6 +177,26 @@ public class SetupFileTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The editor's project property writes and reads the same file, so a
+    /// workspace's configuration survives a round trip through it.
+    /// </summary>
+    [Fact]
+    public void SaveSetupFile_WritesAFileThatLoadsBack()
+    {
+        SystemVerilogCore.Verilog.VerilogProjectSettings written = new()
+        {
+            CompileOption = "-g2012",
+        };
+        Assert.True(written.SaveSetupFile(_root, out string? saveError), saveError);
+        Assert.True(File.Exists(Path.Combine(_root, ".setup.yaml")));
+
+        SystemVerilogCore.Verilog.VerilogProjectSettings read = new();
+        Assert.True(read.LoadSetupFile(_root, out string? loadError), loadError);
+        Assert.Null(loadError);
+        Assert.Equal("-g2012", read.CompileOption);
+    }
+
     /// <summary>A plugin-style section: owns its own body and its own type.</summary>
     private sealed class ProbeSection : SystemVerilogCore.Verilog.IVerilogSetupSection
     {

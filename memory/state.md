@@ -86,7 +86,31 @@
 
 ## 進行中タスク (最新)
 
-- **Stage T: プロジェクト設定を `.setup.yaml` に書き出す仕様へ (T-2 完了: plugin 拡張可能な section 機構)**
+- **Stage T: プロジェクト設定を `.setup.yaml` に書き出す仕様へ (T-3 完了: `.setup.yaml` を本命に)**
+  - ユーザ指示 (T-3): `すすめて` / `.setup.yamlを本命にして`
+  - **★ T-3 完了: `.setup.yaml` を settings の本命の形式に** (ビルド 0 errors、テスト **1308 合格 / 0 失敗**)
+    | 変更 | 内容 |
+    |---|---|
+    | **新契約 `SystemVerilogCore.Projects.IVerilogSetupFileSettings`** | `LoadSetupFile(rootPath, out err)` / `SaveSetupFile(rootPath, out err)` / `ToSetupYaml()`。**ファイル形式の契約**で、editor の solution ファイル形式 (`IVerilogSerializableProjectSettings`) とは別 |
+    | `VerilogProjectSettings` が実装 | `SaveSetupFile` は **LF + BOM なし**で書く (コミット・diff される前提のため) |
+    | `CodeEditor2.Data.Project.SaveSetupFiles()` (static) | 全プロジェクトの `.setup.yaml` を書く。root 不明 / 存在しないプロジェクトは skip |
+    | `CodeEditor2.Data.Project.LoadSetupFile()` | 自分の root の `.setup.yaml` を settings へ読む |
+    | `initProjectAsync` | **最初の parse の前に** `project.LoadSetupFile()`。solution の値よりファイルを優先 (checkout が持ち歩くのはファイルのため) |
+    | `Solution.SaveSetup` | JSON を書いた後に `Project.SaveSetupFiles()`。**solution と `.setup.yaml` が乖離しない** |
+    | `pluginVerilog.ProjectProperty` | `IVerilogSetupFileSettings` を実装し core へ委譲 |
+    - **なぜ 2 つの契約を併存させたか**: editor は solution ファイル (`.sln.json`) を所有し履歴も持つ。LSP は solution ファイルを持たず、workspace root が唯一の置き場所。**両方を書く**ことで「editor で開いても VS Code で開いても同じ設定で parse される」を保証する
+  - **回帰テスト追加** (`SetupFileTests`, 8 件に): `SaveSetupFile_WritesAFileThatLoadsBack` — 書いたファイルを読み戻して値が一致
+  - **コミット**: SystemVerilogCore `8567763` / CodeEditor2 `ccc6cc3` / CodeEditor2VerilogPlugin `88f6545` / メイン (submodule pointer + state.md)
+  - **Next (T-4 以降・未着手)**
+    | 段 | 内容 |
+    |---|---|
+    | **T-4** | `.setup.yaml` の変更監視 (保存で再読込)。LSP は `workspace/didChangeWatchedFiles`、editor は `FileSystemWatcher` |
+    | **T-5** | plugin 側の section 実装 (Icarus / Vivado / AI)。`VerilogSetupSections.Register` を各 `Plugin.Register()` から呼ぶ |
+    | **T-6** | `Solution` の JSON 経路を縮小 (履歴 / プロジェクト一覧のみにし、設定は `.setup.yaml` だけにする) か要判断 |
+
+  ---
+
+- **Stage T (T-2): プロジェクト設定を `.setup.yaml` に書き出す仕様へ (plugin 拡張可能な section 機構)**
   - ユーザ指示 (T-2): `RtlEditorのSetupがPluginによって増設できるように、setup.yamlも外部から増設できる機構にしたい。rule.yamlの内容は必要ない。`
   - **★ T-2 完了: `.setup.yaml` を section 方式に (plugin が自分の設定を追加できる)** (ビルド 0 errors、テスト **1307 合格 / 0 失敗**)
     | 新規 (`SystemVerilogCore/Verilog/VerilogSetupSection.cs`) | 内容 |
