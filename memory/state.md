@@ -86,6 +86,59 @@
 
 ## 進行中タスク (最新)
 
+- **module instance のアイコンが RtlEditor と違う (VerilogFile と同じアイコンになるべき) → 修正完了** (ビルド 0 errors、テスト 283 + sv-tests 1028 合格)
+  - ユーザ報告: `module instanceのアイコンがRtlEditorのものと違います。module instanceもVerilogFileと同じアイコンになるべきです。`
+  - **RtlEditor 側の実装 (実測)**: `VerilogModuleInstanceNode.UpdateVisual()` が
+    `Image = VerilogFileNode.GetIcon(VerilogModuleInstance)`、`InterfaceInstanceNode` も
+    `Image = VerilogFileNode.GetIcon(VerilogFile)` を呼ぶ。つまり **インスタンスは「インスタンス先の
+    ソースファイル」の document アイコン** (`SystemVerilog` なら systemVerilogDocument.svg /
+    そうでなければ verilogDocument.svg) で描かれ、**module / interface 専用のアイコンは無い**
+  - **LSP 側の実装 (誤り)**: `InMemorySystemVerilogCore.ResolveTreeNodeIcon` が
+    `ModuleInstance => "module"` / `InterfaceInstance => "interface"` を返していたため、
+    VS Code の RTL Hierarchy だけ `icons/module.svg` / `icons/interface.svg` という
+    **エディタに存在しない専用グリフ**になっていた
+  - **修正1 (`Server/InMemorySystemVerilogCore.cs`)**: `ResolveTreeNodeIcon` を
+    `ImportedPackage => "package"` / `Header => "header"` / **それ以外 (module instance /
+    interface instance / file) => `ResolveDocumentIconName(node.RelativePath)`** に変更。
+    インスタンスの `RelativePath` は `instanced.File.FileRelativePath` (= インスタンス先ソース) なので、
+    ファイルノードと**同じ拡張子判定**を通る
+  - **修正2 (同)**: `internal static string ResolveDocumentIconName(string? relativePath)` を新設
+    (`.sv` / `.svh` / `.v` / `.vh` → systemverilog-document / verilog-header-document /
+    verilog-document / verilog-header-document、他は `file`)。**フォルダ/ファイル一覧と共有**することで
+    インスタンスとその宣言ファイルのアイコンが構造的にずれない
+  - **修正3 (`Server/LspHandler.cs` `BuildFileNodes`)**: ファイルノードの `iconName` の
+    switch を `InMemoryFile.ResolveDocumentIconName(path)` 呼び出しに置換 (規則の二重管理を解消)。
+    インスタンスノードのフォールバック `child.Icon ?? "module"` を `?? "file"` に変更
+    (descriptor は常に答えるので既定値は将来の保険)
+  - **クライアント (`RtlEditorVscodeExtension/hierarchy.js`)**: `ICON_NAMES` から
+    `module` / `interface` を削除 (もう送られない名前)。`ICON_FALLBACKS` には**旧サーバ向けに残置**
+    (codicon で描けるようにするため)。色表コメントからも該当 2 行を削除
+  - **ドキュメント**: `RtlHierarchy.cs` の `Icon` doc (2 箇所) と `LspHandler.BuildFileNodes` の
+    コメントを「インスタンスは宣言ファイルの document アイコン」に更新
+  - **テスト更新 (`StandardLspFeatureTests`)**:
+    - `HierarchyNodes_CarryPresentationMetadata`: インスタンスの icon 期待値を
+      `"module"` → `"systemverilog-document"` (leaf.sv 由来) に変更
+    - `HierarchyInstanceIcons_ReflectTheInstantiatedKind` →
+      **`HierarchyInstanceIcons_MatchTheDeclaringFile`** に改名・書き換え。
+      `leaf.v` の module は `verilog-document`、`bus_if.sv` の interface は
+      `systemverilog-document` を返すことを assert (拡張子で決まることの検証)
+    - **`InstanceIcon_IsTheSameAsTheDeclaringFileNode`** を新設。`leaf.sv` の
+      **ファイルノードの icon** と、`top.sv` を展開したときの **インスタンスノードの icon** が
+      **完全一致**することを assert (今回の報告そのものの回帰ガード)
+  - **検証**: `dotnet build SystemVerilogLanguageServer.csproj` 0 errors /
+    `dotnet test --filter "FullyQualifiedName!~ParseSvTestFile&FullyQualifiedName!~Debug"` **283 合格 / 0 失敗** /
+    `--filter FullyQualifiedName~ParseSvTestFile` **1028 合格 / 0 失敗**
+  - Next: VS Code で Reload Window 後、RTL Hierarchy の module instance が
+    **その module を宣言しているファイルと同じアイコン** (`.sv` なら teal の document、
+    `.v` なら青の document) になること、`interface` も同様であることを確認。
+    **publish 更新が必要** (`update-server.bat`)
+  - メモ: `icons/module*.svg` / `icons/interface*.svg` (バッジ変種含む) は
+    `BadgeIconGenerator.BadgeableIcons` に残っているため**アセットは削除しない**
+    (生成器とテスト `EveryBadgeableIconHasAVariantForEveryBadge` の整合を保つ)。
+    使われなくなったのはサーバが名前を返さなくなったことだけ
+
+  ---
+
 - **同梱サーバの publish 更新 + 実測: Avalonia 依存が消え 100.7 MB → 2.3 MB** (publish 成功、`--selftest` 正常)
   - 背景: Stage S で `SystemVerilogLanguageServer` から plugin / CodeEditor2 への参照を削除したため、
     **同梱サーバに Avalonia / SkiaSharp が入らなくなった**。publish して実測した

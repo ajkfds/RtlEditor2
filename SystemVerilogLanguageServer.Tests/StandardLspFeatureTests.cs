@@ -330,9 +330,12 @@ public class StandardLspFeatureTests : IDisposable
         Assert.True(children.GetArrayLength() > 0);
         JsonElement inst = children[0];
         Assert.Equal("rtlInstance", inst.GetProperty("contextValue").GetString());
-        // the icon reflects the instantiated building block kind (module here),
-        // not a single generic icon for every instance
-        Assert.Equal("module", inst.GetProperty("icon").GetString());
+        // An instance is drawn with the SAME icon as the file that declares the
+        // instantiated block, exactly like the editor's NavigatePanel
+        // (VerilogModuleInstanceNode / InterfaceInstanceNode both call
+        // VerilogFileNode.GetIcon on their source file). So a module instance
+        // in a .sv file is a SystemVerilog document, not a "module" glyph.
+        Assert.Equal("systemverilog-document", inst.GetProperty("icon").GetString());
         Assert.Equal("u_leaf", inst.GetProperty("instancePath").GetString());
         Assert.Contains("u_leaf", inst.GetProperty("tooltip").GetString() ?? "");
 
@@ -351,11 +354,16 @@ public class StandardLspFeatureTests : IDisposable
     }
 
     [Fact]
-    public void HierarchyInstanceIcons_ReflectTheInstantiatedKind()
+    public void HierarchyInstanceIcons_MatchTheDeclaringFile()
     {
+        // The editor's NavigatePanel draws a module / interface instance with
+        // the icon of the file that DECLARES the instantiated block:
+        // VerilogModuleInstanceNode and InterfaceInstanceNode both call
+        // VerilogFileNode.GetIcon(source). The tree must not invent a separate
+        // "module" / "interface" glyph for instances - that made the VS Code
+        // tree differ from the desktop one.
         File.WriteAllText(Path.Combine(_root, "bus_if.sv"), "interface bus_if; endinterface\n");
-        File.WriteAllText(Path.Combine(_root, "pkg.sv"), "package pkg; endpackage\n");
-        File.WriteAllText(Path.Combine(_root, "leaf.sv"), "module leaf; endmodule\n");
+        File.WriteAllText(Path.Combine(_root, "leaf.v"), "module leaf; endmodule\n");
         File.WriteAllText(Path.Combine(_root, "top.sv"),
             "module top;\n  leaf u_leaf();\n  bus_if u_bus();\nendmodule\n");
         LspHandler handler = CreateInitializedHandler();
@@ -377,8 +385,41 @@ public class StandardLspFeatureTests : IDisposable
         {
             icons[n.GetProperty("label").GetString() ?? ""] = n.GetProperty("icon").GetString() ?? "";
         }
-        Assert.Equal("module", icons["u_leaf"]);
-        Assert.Equal("interface", icons["u_bus"]);
+        // leaf.v declares the module in Verilog -> the Verilog document icon
+        Assert.Equal("verilog-document", icons["u_leaf"]);
+        // bus_if.sv declares the interface in SystemVerilog -> the same icon the
+        // file node itself uses
+        Assert.Equal("systemverilog-document", icons["u_bus"]);
+    }
+
+    [Fact]
+    public void InstanceIcon_IsTheSameAsTheDeclaringFileNode()
+    {
+        // Regression guard for "the module instance icon differs from the
+        // VerilogFile icon": expanding top.sv and looking at the file node of
+        // the instantiated module must yield the same icon name.
+        File.WriteAllText(Path.Combine(_root, "leaf.sv"), "module leaf; endmodule\n");
+        File.WriteAllText(Path.Combine(_root, "top.sv"),
+            "module top;\n  leaf u_leaf();\nendmodule\n");
+        LspHandler handler = CreateInitializedHandler();
+
+        JsonElement top = Request(handler, "rtl/hierarchy", new { }).GetProperty("nodes");
+        string? leafFileIcon = null;
+        string? topToken = null;
+        foreach (JsonElement n in top.EnumerateArray())
+        {
+            if (n.GetProperty("label").GetString() == "leaf.sv")
+                leafFileIcon = n.GetProperty("icon").GetString();
+            if (n.GetProperty("label").GetString() == "top.sv")
+                topToken = n.GetProperty("expandToken").GetString();
+        }
+        Assert.False(string.IsNullOrEmpty(leafFileIcon));
+        Assert.False(string.IsNullOrEmpty(topToken));
+
+        JsonElement children = Request(handler, "rtl/hierarchy", new { expandToken = topToken! })
+            .GetProperty("nodes");
+        Assert.True(children.GetArrayLength() > 0);
+        Assert.Equal(leafFileIcon, children[0].GetProperty("icon").GetString());
     }
 
     [Fact]
