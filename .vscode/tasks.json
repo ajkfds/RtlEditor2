@@ -1,0 +1,20 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "build-server",
+            "type": "shell",
+            "command": "dotnet",
+            "args": [
+                "build",
+                "${workspaceFolder}/SystemVerilogLanguageServer/SystemVerilogLanguageServer.csproj",
+                "-clp:ErrorsOnly"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}/SystemVerilogLanguageServer"
+            },
+            "problemMatcher": "$msCompile",
+            "group": "build"
+        }
+    ]
+}

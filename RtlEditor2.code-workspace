@@ -24,7 +24,35 @@
 		"version": "0.2.0",
 		"configurations": [
 			{
+				// Extension host only. The server is spawned over stdio, so C#
+				// breakpoints do NOT bind here (the spawned server is the
+				// published DLL under RtlEditorVscodeExtension/server/, not the
+				// Debug build). Use "Extension + Language Server" for C#.
 				"name": "Run Extension",
+				"type": "extensionHost",
+				"request": "launch",
+				"args": [
+					"--extensionDevelopmentPath=${workspaceFolder:RtlEditor2}/RtlEditorVscodeExtension"
+				],
+				"outFiles": [
+					"${workspaceFolder:RtlEditor2}/RtlEditorVscodeExtension/*.js"
+				],
+				"sourceMaps": false,
+				"resolveSourceMapLocations": [
+					"${workspaceFolder:RtlEditor2}/RtlEditorVscodeExtension/*.js"
+				],
+				"skipFiles": [
+					"${workspaceFolder:RtlEditor2}/RtlEditorVscodeExtension/server/**"
+				],
+				"internalConsoleOptions": "openOnSessionStart"
+			},
+			{
+				// Extension host that CONNECTS to a server the C# debugger
+				// already launched (SVLSP_SERVER_PORT) instead of spawning one.
+				// This is the half that makes C# breakpoints bind; it is
+				// useless on its own (without the C# session the extension waits
+				// and then falls back to spawning the published server).
+				"name": "Run Extension (connect to C# debug server)",
 				"type": "extensionHost",
 				"request": "launch",
 				"args": [
@@ -74,11 +102,13 @@
 				"name": "Extension + Language Server",
 				"configurations": [
 					"Launch: SystemVerilog Language Server (C#)",
-					"Run Extension"
+					"Run Extension (connect to C# debug server)"
 				],
 				// The server must be listening before the extension host tries
-				// to connect. The extension retries for 10s and then falls back
-				// to spawning the server itself, so the order is not critical.
+				// to connect. The extension retries for 4s and then falls back
+				// to spawning the server itself, so the order is not critical -
+				// but a fallback means the C# session is NOT used (no C#
+				// breakpoints), which is why the server is listed first.
 				//
 				// stopAll MUST stay false. With true, a failure of the C# server
 				// session (a failing preLaunchTask, a port already in use, the

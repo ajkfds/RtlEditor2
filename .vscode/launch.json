@@ -1,0 +1,100 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            // Extension host only. The server is spawned over stdio, so this
+            // needs no other configuration - but C# breakpoints will NOT bind
+            // (the spawned server is the published DLL under
+            // RtlEditorVscodeExtension/server/, not the Debug build).
+            "name": "Run Extension",
+            "type": "extensionHost",
+            "request": "launch",
+            "args": [
+                "--extensionDevelopmentPath=${workspaceFolder}/RtlEditorVscodeExtension"
+            ],
+            "outFiles": [
+                "${workspaceFolder}/RtlEditorVscodeExtension/*.js"
+            ],
+            "sourceMaps": false,
+            "resolveSourceMapLocations": [
+                "${workspaceFolder}/RtlEditorVscodeExtension/*.js"
+            ],
+            // Do NOT glob **/*.js: server/ holds a publish output with
+            // multi-megabyte Playwright bundles and per-platform runtimes.
+            "skipFiles": [
+                "${workspaceFolder}/RtlEditorVscodeExtension/server/**"
+            ],
+            "internalConsoleOptions": "openOnSessionStart"
+        },
+        {
+            // Extension host that CONNECTS to a server the C# debugger already
+            // launched (SVLSP_SERVER_PORT) instead of spawning one. This is the
+            // half that makes C# breakpoints bind; it is useless on its own.
+            "name": "Run Extension (connect to C# debug server)",
+            "type": "extensionHost",
+            "request": "launch",
+            "args": [
+                "--extensionDevelopmentPath=${workspaceFolder}/RtlEditorVscodeExtension"
+            ],
+            "env": {
+                "SVLSP_SERVER_PORT": "9250"
+            },
+            "outFiles": [
+                "${workspaceFolder}/RtlEditorVscodeExtension/*.js"
+            ],
+            "sourceMaps": false,
+            "resolveSourceMapLocations": [
+                "${workspaceFolder}/RtlEditorVscodeExtension/*.js"
+            ],
+            "skipFiles": [
+                "${workspaceFolder}/RtlEditorVscodeExtension/server/**"
+            ],
+            "internalConsoleOptions": "openOnSessionStart"
+        },
+        {
+            // The C# language server under the debugger. It listens on the same
+            // loopback port the extension connects to, so the two halves talk
+            // over TCP instead of stdio. "launch" (not "attach") is what makes
+            // breakpoints work: the debugger owns the process from the start.
+            //
+            // No preLaunchTask on purpose: a failing build (DLL locked by a
+            // running server / lingering testhost, which prints
+            // MSB3027/MSB3021) aborts the whole compound launch, and the
+            // extension host then dies with SIGABRT (exit code 134) before any
+            // extension code runs - no exthost log folder is created, so
+            // nothing is diagnosable. Run "build-server" separately
+            // (Ctrl+Shift+B) before starting the session.
+            "name": "Launch: SystemVerilog Language Server (C#)",
+            "type": "coreclr",
+            "request": "launch",
+            "program": "${workspaceFolder}/SystemVerilogLanguageServer/bin/Debug/net10.0/SystemVerilogLanguageServer.dll",
+            "args": [
+                "--port",
+                "9250"
+            ],
+            "cwd": "${workspaceFolder}/SystemVerilogLanguageServer",
+            "console": "internalConsole",
+            "stopAtEntry": false,
+            "env": {
+                "DOTNET_ENVIRONMENT": "Development"
+            }
+        }
+    ],
+    "compounds": [
+        {
+            // F5 target. The server is listed first so it is already listening
+            // when the extension host connects (the extension retries, so the
+            // order is not critical).
+            //
+            // stopAll MUST stay false: with true, a failure of the C# session
+            // also kills the extension host, which shows up as "the extension
+            // failed to start" (exit code 134 before any extension code runs).
+            "name": "Extension + Language Server",
+            "configurations": [
+                "Launch: SystemVerilog Language Server (C#)",
+                "Run Extension (connect to C# debug server)"
+            ],
+            "stopAll": false
+        }
+    ]
+}
