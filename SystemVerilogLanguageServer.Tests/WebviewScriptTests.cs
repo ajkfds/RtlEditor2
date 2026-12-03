@@ -241,6 +241,28 @@ public class WebviewScriptTests
     }
 
     /// <summary>
+    /// The client must never apply an edit whose range is missing.
+    ///
+    /// <para>
+    /// The server used to send document offsets instead of LSP ranges, so
+    /// <c>edit.range</c> was undefined; defaulting to <c>Range(0, 0, 0, 0)</c>
+    /// inserted the replacement at the top of the file and looked like "accept
+    /// does nothing". Skipping the edit and reporting the failure makes the
+    /// mismatch visible instead.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void Webview_RefusesEditsWithoutARange()
+    {
+        string text = StripComments(ReadScript("uiView.js"));
+        Assert.Contains("if (!edit || !edit.range) continue;", text);
+        Assert.DoesNotContain("if (!range) return new vscode.Range(0, 0, 0, 0)", text);
+        // A rejected edit must be reported, not swallowed.
+        Assert.Contains("the workspace rejected the edit", text);
+        Assert.Contains("no usable edit range", text);
+    }
+
+    /// <summary>
     /// A button inside a clickable row must stop propagation, otherwise one
     /// click sends two events (accept and select) and the later answer can
     /// repaint from stale state.

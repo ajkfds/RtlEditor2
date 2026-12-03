@@ -86,6 +86,42 @@
 
 ## 進行中タスク (最新・完了)
 
+- **VS Code の AutoConnect で accept してもコードが更新されない → 修正完了**
+  (ビルド 0 errors、テスト **344 合格 / 0 失敗**、sv-tests **1028 合格 / 0 失敗**、publish 済み)
+  - ユーザ報告: `vscode extenstionのautoconnectでacceptしてもコードが更新されません`
+  - **★ 原因: サーバが返す edit の形が LSP range ではなく document offset だった**
+    - `HostTextEdit` (UI フリー契約) は `{ start, end, newText }` の**オフセット**。
+      クライアントは `workspaceEdit.replace(uri, toRange(edit.range), edit.newText)` で
+      **`edit.range`（行・文字）** を要求する
+    - `toRange(undefined)` が **`new vscode.Range(0, 0, 0, 0)` を返していた**ため、
+      置換は**文書先頭の 0 文字**に対して行われ、`newText` は先頭に挿入されるだけ。
+      結果「accept しても何も変わらない」ように見えた (エラーも出ない)
+    - **実測 (同梱サーバ stdio)**: 修正前の `hostActions[0].edits[0]` は
+      `{"start":107,"end":123,"newText":"child u_child (...)"}` — **`range` が無い**
+  - **修正1 (`LspHandler.Ui.cs`): オフセット → LSP range の変換を 1 箇所に**
+    - `UiSession.File` (編集中の `InMemoryFile`) を保持
+    - `ToWireActions(actions, file)` が `applyTextEdits` の各 edit を
+      `ToLspRange(file, new SystemVerilogRange(start, end - start))` で変換
+    - **ワイヤ専用 DTO `UiWireAction` を新設** (`List<TextEdit>? Edits`)。
+      `HostAction` は UI フリー契約なので LSP 型を持たせない (層を混ぜない)
+  - **修正2 (`uiView.js`): 空 range で適用しない**
+    - `if (!edit || !edit.range) continue;` で**範囲の無い edit を捨てる**
+    - `toRange` の `Range(0,0,0,0)` フォールバックを**削除**
+      (プロトコル不一致を隠す最大の原因だった)
+    - `applyEdit` の戻り値が false なら throw、有効な edit が 0 件なら throw
+      → **黙って何もしない**状態をやめてエラーとして見えるようにした
+  - **回帰テスト (3 件)**
+    | テスト | 内容 |
+    |---|---|
+    | `UiProtocolTests.Apply_ReturnsTextEditsAndClosesThePanel` (強化) | edit に `range` があり、**`start`/`end` が漏れていない**こと、range がインスタンスを跨いでいること |
+    | `BundledServerUiTests` (強化) | **同梱サーバ**でも `range` を返すこと (古い同梱物を検出) |
+    | `WebviewScriptTests.Webview_RefusesEditsWithoutARange` | `Range(0,0,0,0)` フォールバックの再混入と、エラーの握り潰しを検出 |
+  - **Next (実機確認)**: VS Code を終了 → `update-server.bat` → Reload Window →
+    AutoConnect で accept して Enter するとインスタンスが書き換わること
+  - **教訓**: **UI フリー契約はオフセット、クライアントは位置**。境界で必ず変換する。
+    変換を忘れたうえに「range が無ければ先頭」というフォールバックがあると、
+    **例外も出ずに何も起きない**という最も分かりにくい失敗になる
+
 - **`View container 'systemverilogLsp-messagesContainer' does not exist ... added to 'Explorer'` → 修正完了**
   (ビルド 0 errors、テスト **343 合格 / 0 失敗**、sv-tests **1028 合格 / 0 失敗**)
   - ユーザ報告: `vscodeで [rtleditor2.systemverilog-lsp]: View container

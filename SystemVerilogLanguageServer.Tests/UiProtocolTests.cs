@@ -173,11 +173,31 @@ public class UiProtocolTests : IDisposable
         Assert.Equal("applyTextEdits", actions[0].GetProperty("kind").GetString());
         Assert.Equal("closePanel", actions[1].GetProperty("kind").GetString());
 
+        // The edit must be an LSP range (line/character), not document offsets:
+        // the client applies it through vscode.WorkspaceEdit, and an undefined
+        // range put the replacement on an empty range at the top of the file,
+        // which looked like "accept does nothing".
         JsonElement edit = actions[0].GetProperty("edits")[0];
         string newText = edit.GetProperty("newText").GetString()!;
         Assert.Contains(".clk_i", newText);
         Assert.Contains("( clk )", newText);
-        Assert.True(edit.GetProperty("end").GetInt32() > edit.GetProperty("start").GetInt32());
+        Assert.False(edit.TryGetProperty("start", out _), "offsets must not reach the client");
+        Assert.False(edit.TryGetProperty("end", out _), "offsets must not reach the client");
+
+        JsonElement range = edit.GetProperty("range");
+        JsonElement start = range.GetProperty("start");
+        JsonElement end = range.GetProperty("end");
+        // The instantiation sits on line 5 of the fixture.
+        Assert.Equal(InstantiationLine, start.GetProperty("line").GetInt32());
+        // The instantiation is indented by two spaces in the fixture and fits on
+        // one line, so the range spans characters on that line.
+        Assert.Equal(2, start.GetProperty("character").GetInt32());
+        int startLine = start.GetProperty("line").GetInt32();
+        int endLine = end.GetProperty("line").GetInt32();
+        int startChar = start.GetProperty("character").GetInt32();
+        int endChar = end.GetProperty("character").GetInt32();
+        Assert.True(endLine > startLine || (endLine == startLine && endChar > startChar),
+            "the range must span the instantiation, not collapse to a point");
 
         // The session is gone, so the id cannot be used again.
         JsonElement stale = Request(handler, "rtl/ui/event", new { panelId, kind = "key", key = "ArrowDown" });

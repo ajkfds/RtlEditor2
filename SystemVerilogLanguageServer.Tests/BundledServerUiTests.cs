@@ -165,12 +165,29 @@ public class BundledServerUiTests
                 Assert.Equal("applyTextEdits", actions[0].GetProperty("kind").GetString());
                 Assert.Equal("closePanel", actions[1].GetProperty("kind").GetString());
 
-                string newText = actions[0].GetProperty("edits")[0].GetProperty("newText").GetString()!;
+                JsonElement edit = actions[0].GetProperty("edits")[0];
+                string newText = edit.GetProperty("newText").GetString()!;
                 Assert.Contains("( clk )", newText);
                 Assert.Contains("( result )", newText);
                 // One line ending style only: mixed endings would be written
                 // verbatim into the user's document.
                 Assert.DoesNotContain("\r\n", newText);
+
+                // The edit must carry an LSP range: the extension applies it
+                // through vscode.WorkspaceEdit, and document offsets left
+                // edit.range undefined (the replacement then landed at the top
+                // of the file, so "accept" appeared to do nothing).
+                Assert.False(edit.TryGetProperty("start", out _),
+                    "the bundled server must send LSP ranges, not offsets; "
+                    + "is it up to date? run update-server.bat");
+                JsonElement range = edit.GetProperty("range");
+                Assert.True(range.GetProperty("start").GetProperty("line").GetInt32() >= 0);
+                int startLine = range.GetProperty("start").GetProperty("line").GetInt32();
+                int endLine = range.GetProperty("end").GetProperty("line").GetInt32();
+                int startChar = range.GetProperty("start").GetProperty("character").GetInt32();
+                int endChar = range.GetProperty("end").GetProperty("character").GetInt32();
+                Assert.True(endLine > startLine || (endLine == startLine && endChar > startChar),
+                    "the range must span the instantiation, not collapse to a point");
             }
 
             // ---- rtl/ui/open (messages) ----------------------------------
