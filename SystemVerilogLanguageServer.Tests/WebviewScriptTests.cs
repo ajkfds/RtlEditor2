@@ -181,6 +181,47 @@ public class WebviewScriptTests
         Assert.Contains("client.send('rtl/ui/close'", text);
     }
 
+    /// <summary>
+    /// A row must be wired with <c>click</c>, not <c>mousedown</c>.
+    ///
+    /// <para>
+    /// <c>mousedown</c> fired first, the server answered with a new tree, and the
+    /// button the user was pressing was destroyed before its own <c>click</c>
+    /// could run. Clicking "accept" therefore only selected the row and the form
+    /// never changed.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void Renderer_WiresRowsWithClickNotMouseDown()
+    {
+        string text = StripComments(ReadScript("uiRenderer.js"));
+        Assert.DoesNotContain("addEventListener('mousedown'", text);
+        Assert.Contains("addEventListener('click'", text);
+    }
+
+    /// <summary>
+    /// A button inside a clickable row must stop propagation, otherwise one
+    /// click sends two events (accept and select) and the later answer can
+    /// repaint from stale state.
+    /// </summary>
+    [Fact]
+    public void Renderer_StopsButtonClicksFromReachingTheRow()
+    {
+        string text = StripComments(ReadScript("uiRenderer.js"));
+        Assert.Contains("stopPropagation()", text);
+    }
+
+    /// <summary>
+    /// The renderer must hand focus back to <c>&lt;body&gt;</c> after a click: the
+    /// body owns the keyboard model, so a focused button would swallow Enter.
+    /// </summary>
+    [Fact]
+    public void Renderer_ReturnsFocusToTheBodyAfterAClick()
+    {
+        string text = StripComments(ReadScript("uiRenderer.js"));
+        Assert.Contains("document.body.focus()", text);
+    }
+
     // ------------------------------------------------------------------
     // bracket counting (regex / template literals aware)
     // ------------------------------------------------------------------

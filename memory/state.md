@@ -86,6 +86,49 @@
 
 ## 進行中タスク (最新・完了)
 
+- **AutoConnect の操作が効かない (VS Code で accept しても表示が変わらない / デスクトップでキー入力無反応) → 修正完了**
+  (ビルド 0 errors、テスト **342 合格 / 0 失敗**、sv-tests **1028 合格 / 0 失敗**)
+  - ユーザ報告:
+    `vscode extentionでautoConnectが開くことが確認できましたが、acceptしても表示が編集されません。
+     rtlEditorでautoConnectを開いてUIが表示されることが確認できましたが、キー入力が反応しません。`
+  - **★ 原因 1 (デスクトップ): レンダラが再描画していなかった** —
+    `UiTreeRenderer.Handle()` はコントローラへイベントを渡すだけで、**ツリーを作り直していなかった**。
+    `Render()` はコンストラクタで 1 回だけ呼ばれていたため、コントローラの状態は変わっても
+    **画面は初期ツリーのまま** = 「キー入力が反応しない」ように見えた
+    - 修正: `Handle()` が `result.Tree` から**再ビルド**し、`Rendered` イベントで
+      ホストに差し替えさせる (`closePanel` のときは再描画しない)
+    - `AutoConnectWindow` が `renderer.Rendered += control => host.Content = control` を購読
+  - **★ 原因 2 (デスクトップ): `Focus()` が効かないターゲットだった** —
+    `Window.Focus()` は Avalonia では**フォーカス対象にならない**ため、
+    Tunnel の `KeyDownEvent` にキーが届かなかった
+    - 修正: `ContentControl host` を `Focusable = true` にし、`Loaded` で `host.Focus()`
+    - Enter は `e.Handled = true` で先取りする (フォーカス中 Button の既定動作と二重実行しない)
+  - **★ 原因 3 (デスクトップ): Accept の二重実行** —
+    `OnKeyDown` が `Accept != wasAccepted` で `RebuildInstantiation()` を呼び、
+    さらに `TextEditsRequested` → `ApplyEdits` でも呼んでいた
+    - 修正: 適用は `TextEditsRequested` の 1 経路のみに統一
+  - **★ 原因 4 (webview): 行の `mousedown` がボタンの `click` を潰していた** —
+    行 (stack) を `mousedown` で購読していたため、**accept ボタンを押すと
+    先に select が送信 → サーバが新しいツリーを返す → 押していたボタン要素が破棄され、
+    その `click` が発火しない**。結果「accept しても何も起きない」
+    - 修正: 行を **`click`** で購読。ボタン側は `stopPropagation()` で行への伝播を止める
+  - **★ 原因 5 (webview): クリック後にフォーカスがボタンへ残る** —
+    ボタンをクリックするとフォーカスがボタンに移り、以降の Enter / Space が
+    **フォーカス中のボタンの再クリック**として消費され、サーバへ届かなかった
+    - 修正: ボタンの click ハンドラで `document.body.focus()` を呼び、キーボードの持ち主を body に戻す
+  - **回帰テスト (新規 7 件)**
+    | テスト | 内容 |
+    |---|---|
+    | `UiControllerRoundTripTests` (4) | キーごとに**新しいツリーが返る**こと / accept で接続が変わること / close は tree=null / style・state の直列化 |
+    | `WebviewScriptTests` (3) | `mousedown` を使わない / ボタンが `stopPropagation` する / クリック後に `body.focus()` する |
+    - `UiControllerRoundTripTests` が**まさに原因 1 を固定**する
+      (「イベント後にツリーが変わること」を検証。再描画を忘れたホストはこれで落ちる)
+  - **Next (実機確認)**: VS Code は Reload Window のみ (publish 済み)。デスクトップは再ビルドして起動
+    (1) VS Code: AutoConnect で ↑↓ で選択が動く / ←・Space で accept して行が変わる / Enter で適用
+    (2) デスクトップ: 同じ操作が効く / Apply でインスタンスが書き換わる / Esc で閉じる
+  - **教訓**: 「UI を記述する」方式では、**イベント後にツリーを描き直す**のがレンダラの唯一の仕事。
+    `Handle()` が再描画しないホストは必ず無反応になる
+
 - **VS Code で AutoConnect を開くと `opening the form failed` → 修正完了**
   (ビルド 0 errors、テスト **335 合格 / 0 失敗**、sv-tests **1028 合格 / 0 失敗**)
   - ユーザ報告: `vscodeでautoConnectを開こうとすると以下のエラーがでます
