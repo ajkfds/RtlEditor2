@@ -71,6 +71,19 @@ VS Code がログファイルを開いたままなので、共有読み取りを
   ビューコンテナ ID は **英数字 + `_` + `-` のみ** (ドット不可)。不正だと
   `View container '...' does not exist and all views registered to it will be added to 'Explorer'.`
   が出て、そのペインだけ Explorer に落ちる
+- **`View container '...' does not exist` が出るのに `property '...'` エラーが無い** …
+  **キー名の間違い**。VS Code のマニフェストキーは
+  `viewsContainers.{activitybar | panel | secondarySidebar}` のみで、
+  **`auxiliarybar` は不可** (2026-12 に実測: VS Code 1.149 の
+  `workbench.desktop.main.js` のスキーマが `additionalProperties:!1`、
+  パーサの switch も `activitybar` / `panel` / `secondarySidebar` の 3 つだけ)。
+  内部のパーツ ID は今も `workbench.parts.auxiliarybar` なので紛らわしいが、
+  **マニフェストのキーは `secondarySidebar`**。誤ったキーは**警告なしで捨てられ**、
+  そのペインだけ Explorer に落ちる
+  - 実測手順: インストール済み VS Code の
+    `<install>\<hash>\resources\app\out\vs\workbench\workbench.desktop.main.js` を
+    文字列検索する (`viewsContainers` のスキーマ定義とパーサの switch が読める)。
+    `%LOCALAPPDATA%\Programs\Microsoft VS Code` 直下ではなく **`<hash>\resources\app`** 配下
 - **`svlsp-extension-crash.log` の `Channel has been closed`** … ホスト破棄中に
   `OutputChannel.appendLine` / `showErrorMessage` を呼んでいる。`logLine` 等を try/catch で守る
 - **`unhandledRejection: Canceled: Canceled`** … ホスト破棄時の正常な reject。ノイズなので無視してよい

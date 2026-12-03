@@ -86,6 +86,41 @@
 
 ## 進行中タスク (最新・完了)
 
+- **`View container 'systemverilogLsp-messagesContainer' does not exist ... added to 'Explorer'` → 修正完了**
+  (ビルド 0 errors、テスト **343 合格 / 0 失敗**、sv-tests **1028 合格 / 0 失敗**)
+  - ユーザ報告: `vscodeで [rtleditor2.systemverilog-lsp]: View container
+    'systemverilogLsp-messagesContainer' does not exist and all views registered to it will be
+    added to 'Explorer'. エラーがでます`
+  - **★ 原因: `viewsContainers` のキー名が古かった (`auxiliarybar` → `secondarySidebar`)**
+    - VS Code 1.149 のマニフェストスキーマ (実測: インストール済み VS Code の
+      `workbench.desktop.main.js`) は
+      `{ activitybar, panel, secondarySidebar }` + **`additionalProperties: false`**。
+      パーサの switch もこの 3 つだけ:
+      `switch(u){ case"activitybar": ...; case"panel": ...; case"secondarySidebar": ... }`
+    - したがって `auxiliarybar` は**警告なしで捨てられ**、`views` に登録した
+      `systemverilogLsp.messageView` の行き先が無くなり Explorer に落ちていた
+    - **紛らわしさの元**: 内部のパーツ ID は今も `workbench.parts.auxiliarybar`
+      (`function R0(s){ switch(s){ case 0:return"sidebar"; case 1:return"panel";
+      case 2:return"auxiliarybar" } }`)。**マニフェストのキーだけが `secondarySidebar`**
+    - 過去の記録は `icon` を codicon からファイルパスに変えた話と ID のドットを直した話で、
+      **キー名そのものは見落としていた**。`property 'id'` / `property 'icon'` の
+      エラーが出ないのに `View container ... does not exist` が出るのが「キー名違い」のシグネチャ
+  - **修正**: `package.json` の `viewsContainers.auxiliarybar` → **`secondarySidebar`**
+    (アイコン・コンテナ ID・`views` のキー・activationEvent は変更不要)
+  - **回帰テスト新設 `WebviewScriptTests.PackageJson_ContributesTheMessagesContainerToTheSecondarySideBar`**
+    - `viewsContainers` のキーが `secondarySidebar` **だけ**であること
+    - コンテナ ID が `^[a-zA-Z0-9_-]+$` に適合すること
+    - `views` が**そのコンテナ ID の下に**登録されていること
+    - **旧キー `auxiliarybar` に戻すと失敗**することを実証
+      (`Expected: ["secondarySidebar"] / Actual: ["auxiliarybar"]`)
+  - **一次情報の取り方 (記録)**: ログにスキーマエラーが出ないため、推測を避けて
+    **インストール済み VS Code のソースを読んだ**。パスは
+    `%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\<hash>\\resources\\app\\out\\vs\\workbench\\workbench.desktop.main.js`
+    (**`<hash>` の階層がある**ので直下を見ても見つからない)
+  - **Next (実機確認)**: Reload Window のみ (サーバ再 publish 不要)。
+    (1) 右側の Secondary Side Bar に "SystemVerilog Messages" が出ること
+    (2) Explorer に落ちていないこと (3) 警告が消えること
+
 - **AutoConnect の操作が効かない (VS Code で accept しても表示が変わらない / デスクトップでキー入力無反応) → 修正完了**
   (ビルド 0 errors、テスト **342 合格 / 0 失敗**、sv-tests **1028 合格 / 0 失敗**)
   - ユーザ報告:

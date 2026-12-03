@@ -167,6 +167,47 @@ public class WebviewScriptTests
     }
 
     /// <summary>
+    /// The Messages container must be contributed under a key VS Code accepts.
+    ///
+    /// <para>
+    /// The manifest key for the right-hand side bar is
+    /// <c>viewsContainers.secondarySidebar</c>. The internal part id is still
+    /// <c>workbench.parts.auxiliarybar</c>, so "auxiliarybar" reads as correct,
+    /// but the schema is <c>additionalProperties: false</c> and the parser's
+    /// switch only handles <c>activitybar</c> / <c>panel</c> /
+    /// <c>secondarySidebar</c>. A wrong key is dropped silently and the view
+    /// falls back to the Explorer with
+    /// <c>View container '...' does not exist ...</c>.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void PackageJson_ContributesTheMessagesContainerToTheSecondarySideBar()
+    {
+        string text = ReadScript("package.json");
+        using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(text);
+        System.Text.Json.JsonElement contributes = doc.RootElement.GetProperty("contributes");
+        System.Text.Json.JsonElement containers = contributes.GetProperty("viewsContainers");
+
+        // Only the three keys VS Code parses; a fourth would be ignored.
+        List<string> keys = new();
+        foreach (System.Text.Json.JsonProperty property in containers.EnumerateObject())
+        {
+            keys.Add(property.Name);
+        }
+        Assert.Equal(new[] { "secondarySidebar" }, keys);
+        Assert.DoesNotContain("auxiliarybar", keys);
+
+        // The container id must be what the views block and the activation event
+        // refer to, otherwise the view lands in the Explorer.
+        System.Text.Json.JsonElement container = containers.GetProperty("secondarySidebar")[0];
+        string containerId = container.GetProperty("id").GetString()!;
+        Assert.Matches("^[a-zA-Z0-9_-]+$", containerId);
+        Assert.True(contributes.GetProperty("views").TryGetProperty(containerId, out _),
+            "views must register under the container id: " + containerId);
+        Assert.Equal("icons/systemverilog-document.svg", container.GetProperty("icon").GetString());
+    }
+
+    /// <summary>
     /// Notifications must go through <c>send</c>: <c>RawLspClient</c> has no
     /// <c>notify</c>, and calling it threw a TypeError that surfaced as
     /// "opening the form failed" (the session was created before the throw).
