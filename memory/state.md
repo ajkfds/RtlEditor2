@@ -86,6 +86,49 @@
 
 ## 進行中タスク (最新・完了)
 
+- **VS Code で AutoConnect を開くと `opening the form failed` → 修正完了**
+  (ビルド 0 errors、テスト **335 合格 / 0 失敗**、sv-tests **1028 合格 / 0 失敗**)
+  - ユーザ報告: `vscodeでautoConnectを開こうとすると以下のエラーがでます
+    SystemVerilog LSP: opening the form failed (see the log).`
+  - **★ 原因 1 (主因): 同梱サーバが古かった** — 拡張は
+    `RtlEditorVscodeExtension/server/` の**同梱バイナリ**を使う。前回の作業で
+    **ビルドを `-p:BaseOutputPath=obj/tmpbuild/` で行っていた**ため `bin/Debug` も
+    同梱 `server/` も更新されず、`rtl/ui/open` を知らないサーバが
+    **`Method not found`** を返していた。ソースは正しいので単体テストでは検出できない
+    | 実測 (DLL の UTF-16 文字列走査) | `rtl/ui/open` |
+    |---|---|
+    | `RtlEditorVscodeExtension/server/` (修正前) | **False** |
+    | `SystemVerilogLanguageServer/bin/Debug/` (修正前) | **False** (15:39 のまま) |
+    | `server/` (publish 後) | **True** |
+    - **対処**: `dotnet publish ... -c Release -o RtlEditorVscodeExtension/server` を実行
+  - **★ 原因 2: `client.notify` が存在しない API だった** — `RawLspClient` は
+    通知に **`send`** を使う (`notify` は無い)。`closeSession` が
+    `client.notify(...)` を呼んで **TypeError** になっていた
+    - `uiView.js` / `messageView.js` の 3 箇所を `client.send` に修正
+  - **★ 副次発見: `ModuleInstantiation.CreateString` の改行コード混在** —
+    `" (\r\n"` だけ `\r\n` で、他の行はすべて `\n`。生成テキストが
+    **CRLF/LF 混在**のままユーザーの文書に書き込まれていた
+    (同梱サーバでの end-to-end 実測で検出)
+    - `sb.Append(" (\n")` に統一
+  - **回帰テスト新設 `BundledServerUiTests`** — **同梱サーバを stdio 起動**し、
+    VS Code と同じ URI 形式 (`file:///c%3A/...`) で
+    `initialize` → `didOpen` → `rtl/ui/open` → キー 3 回 + `Enter` → `rtl/ui/open(messages)`
+    を実測。`rtl/ui/open` がエラーを返したら
+    「**is the bundled server up to date? run update-server.bat**」と出す
+    - **「ソースは正しいが同梱物が古い」を検出できる唯一のテスト**
+    - 併せて生成テキストに `\r\n` が無いことも assert
+  - **回帰テスト追加 `WebviewScriptTests.Webviews_UseTheClientSendApiForNotifications`** —
+    `client.notify(` が再混入したら落ちる
+  - **罠 (記録)**: このプロジェクトでは DLL ロック回避のため
+    `-p:BaseOutputPath=obj/tmpbuild/` を常用しているが、**その出力は
+    `bin/Debug` でも同梱 `server/` でもない**。同梱サーバを使う機能を触ったら
+    **必ず `update-server.bat` (または `dotnet publish -o .../server`)** を実行する
+  - **Next (実機確認)**: VS Code を**完全に終了**してから
+    `RtlEditorVscodeExtension/update-server.bat` を実行 → Reload Window →
+    (1) AutoConnect が開き、↑↓←→/Enter/Esc で操作でき Apply で書き換わること
+    (2) Messages ペインが表示され、並び・グリフ・スコープ切替・クリックジャンプが動くこと
+    (3) デスクトップで AutoConnect が従来どおり動くこと
+
 - **サーバ記述 UI (`rtl/ui/*`) を実装し、AutoConnect と Messages を JS から C# へ移行 → 完了**
   (ビルド 0 errors、テスト **332 合格 / 0 失敗**、sv-tests **1028 合格 / 0 失敗**)
   - ユーザ要求: `C#側でUIパーツをobjectとして組み立ててjsに渡して同じように右ペインに表示して操作する

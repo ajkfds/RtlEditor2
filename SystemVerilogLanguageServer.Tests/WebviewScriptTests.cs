@@ -166,6 +166,21 @@ public class WebviewScriptTests
         Assert.Contains("uiRenderer.buildDocument", text);
     }
 
+    /// <summary>
+    /// Notifications must go through <c>send</c>: <c>RawLspClient</c> has no
+    /// <c>notify</c>, and calling it threw a TypeError that surfaced as
+    /// "opening the form failed" (the session was created before the throw).
+    /// </summary>
+    [Theory]
+    [InlineData("uiView.js")]
+    [InlineData("messageView.js")]
+    public void Webviews_UseTheClientSendApiForNotifications(string name)
+    {
+        string text = StripComments(ReadScript(name));
+        Assert.DoesNotContain("client.notify(", text);
+        Assert.Contains("client.send('rtl/ui/close'", text);
+    }
+
     // ------------------------------------------------------------------
     // bracket counting (regex / template literals aware)
     // ------------------------------------------------------------------
