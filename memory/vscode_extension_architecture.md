@@ -264,4 +264,28 @@ Phase 1 と 4 は「追加のみ」で低リスクなので先行推奨。Phase 
 ## 未決事項（着手前に決める）
 
 - Phase 1 の記述子フィールド確定。
-- `expandToken` を Phase 1 で入れるか Phase 2 まで待つか。
+- `expandToken` を Phase 1 で入るか Phase 2 まで待つか。
+
+## サーバ記述 UI（`rtl/ui/*`、実装済み）
+
+フォームのような**対話的な UI** は、上記の「記述子 + クライアント実行」だけでは足りない
+（選択状態・キーボード操作・行ごとの可否がサーバ側にある必要がある）。
+そこで **UI ツリーをサーバが持ち、クライアントは語彙どおりに描くだけ** にした。
+詳細は `memory/ui_architecture.md`。
+
+| 項目 | 内容 |
+|---|---|
+| 契約 | `SystemVerilogCore.Ui`（`UiNode` / `UiEvent` / `UiActionResult` / `IUiController`）。UI フリー |
+| プロトコル | `rtl/ui/open` / `rtl/ui/event` / `rtl/ui/close`（`rtl/` 拡張の枠内） |
+| ハンドラ | **ID 文字列**。C# のデリゲートは渡せないので、コントローラが ID → 動作を解決する |
+| ホストアクション | `applyTextEdits` / `closePanel` / `showMessage` / `reveal`。`ClientOperation` と同じ思想 |
+| レンダラ | VS Code = `uiRenderer.js` / デスクトップ = `Views/UiTreeRenderer.cs`。**同じツリーを描く** |
+| 移行済み | AutoConnect フォーム、Messages ペイン |
+
+- **スタイルは意味トークン**（`primary` / `muted` / `error` ...）。生 CSS を送るとテーマ追従が壊れる。
+- **語彙は 4 種**（stack / text / button / divider）。増やすと全ホストの実装が必要になるので、
+  これで表現できないものはフォームに載せない。
+- **`innerHTML` を使わない**（`createElement` + `textContent`）。ポート名やパーサーメッセージが
+  マークアップとして解釈される余地を原理的に消す。
+- 往復は 1 イベント 1 回。リモートで問題になったら「ナビゲーションキーだけローカル処理 +
+  選択 index を次イベントに同梱」へ縮退できる（プロトコルは変えずに実装可能）。

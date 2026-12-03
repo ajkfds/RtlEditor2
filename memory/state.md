@@ -84,7 +84,74 @@
 - **データ層から `Dispatcher` / UI 型を参照しない**
 - 変更を反映する必要があるときは **通知 + 購読側の反映** にする
 
-## 進行中タスク (最新)
+## 進行中タスク (最新・完了)
+
+- **サーバ記述 UI (`rtl/ui/*`) を実装し、AutoConnect と Messages を JS から C# へ移行 → 完了**
+  (ビルド 0 errors、テスト **332 合格 / 0 失敗**、sv-tests **1028 合格 / 0 失敗**)
+  - ユーザ要求: `C#側でUIパーツをobjectとして組み立ててjsに渡して同じように右ペインに表示して操作する
+    ような実装にすることは可能？ C#でbuttonやLabelを組み立てて、それぞれにイベントハンドラを書き、
+    jsに渡す構造にすることでC#のUIを書くのと同じような実装を実現できないか` → Phase 1〜7 を実装
+  - **詳細設計と実測は `memory/ui_architecture.md` に記載** (本ファイルは要約)
+  - **★ 結論: 可能**。webview は別プロセスなので C# オブジェクトは渡せないが、
+    「UI ツリーを JSON で記述し、ハンドラは ID で参照し、イベントは ID + kind で往復する」
+    形にすれば実質 C# で UI を書ける。ハンドラは状態を書き換えて新しいツリーを返す (reducer 方式)
+  - **Phase 1: `SystemVerilogCore/Ui/` を新設** (UI フリー)
+    | ファイル | 内容 |
+    |---|---|
+    | `UiNode.cs` | `UiStack` / `UiText` / `UiButton` / `UiDivider` + `UiStyle` / `UiState` / `UiTextKind`。`JsonPolymorphic` で `type` 判別子 |
+    | `UiEvent.cs` | `{ PanelId, NodeId, Kind, Key, Value }` |
+    | `UiActionResult.cs` | `{ Tree, HostActions }` + `HostAction` (applyTextEdits / closePanel / showMessage / reveal) + `HostTextEdit` + `IUiController` |
+    | `CamelCaseEnumConverter.cs` | enum を camelCase 文字列で直列化 (他 DTO と揃える) |
+    - **スタイルは意味トークン** (`primary` / `muted` / `error` ...)。生 CSS は送らない
+      (テーマ追従が壊れ、マークアップがデータ層に漏れる)
+  - **Phase 2: `AutoConnectFormController` (Core)** — 旧 `autoConnectView.js` のドメイン判断を移設
+    | 旧 JS | 移設先 |
+    |---|---|
+    | `stateOf()` (kept / accepted / rejected / empty) | `StateOf` |
+    | `acceptRow()` の `candidates[0]` 選択 | `Accept` |
+    | `keepsExisting()` (式接続の保持) | `Accept` + `Port.KeepsExistingConnection` |
+    | `results[]` / `selected` / `applied` | コントローラのフィールド |
+    | `apply()` の `selections` 組み立て | `Apply` |
+    | ↑↓←→/Enter/Esc のキーボードモデル | `HandleKey` |
+    - `AutoConnectBuilder.TryGetInstantiationRange` を新設 (両ホストが同じ範囲を使う)
+  - **Phase 3: `rtl/ui/open` / `rtl/ui/event` / `rtl/ui/close`** (`LspHandler.Ui.cs`)
+    - `_uiSessions` (`panelId` → `IUiController`)。`closePanel` を返した時点で破棄
+    - 未知の `panelId` へのイベントは **`closePanel` + `showMessage` を返す** (死んだフォームを残さない)
+    - AutoConnect は **イベントごとにインスタンスを再解決** (編集中に別インスタンスを書き換えない)
+  - **Phase 4: `uiRenderer.js`** (汎用レンダラ、語彙のみ) + `uiView.js` (配管のみ)
+    - **`innerHTML` を使わず `createElement` + `textContent`** に変更
+      (旧 `render()` は文字列連結で、ポート名がマークアップとして解釈され得た)
+  - **Phase 5: `autoConnectView.js` (540 行) を削除**
+  - **Phase 6: デスクトップも同じツリーで描く** — `Views/UiTreeRenderer.cs` (Avalonia) を新設し、
+    `AutoConnectWindow` を「コントローラ + レンダラを繋ぐだけ」に書き換え
+    - 旧シグネチャ `(ModuleInstantiation, BuildingBlock)` → **`(ParsedDocument, CodeDocument)`**
+    - キー入力はそのまま `UiEvent` へ転送 (キーボードモデルはコントローラのもの)
+    - **これで「1 つの UI 定義を 2 つのホストが描く」が成立**
+  - **Phase 7: Messages ペインも同じ方式へ** — `MessageListController` を新設
+    | 旧 JS | 移設先 |
+    |---|---|
+    | severity → アイコン / 色の表 | `SeverityGlyph` / `SeverityTextKind` |
+    | 並び順 (severity → file → line) | `Build` |
+    | 「current file」の絞り込み | `LspHandler.CollectMessageEntries` |
+    | severity 別の件数集計 | `BuildCounts` |
+    | `canonicalKey` (URI 表記ゆれ吸収) | **不要になった** (サーバが正規化済み `Id` を返す) |
+    - `extension.js` の `publishDiagnostics` から Message view への転送を削除
+  - **テスト (新規 48 件)**
+    | クラス | 件数 | 内容 |
+    |---|---|---|
+    | `AutoConnectFormControllerTests` | 17 | 選択移動 / accept / reject / apply / 式接続の保持 / 未知イベント耐性 / 直列化 |
+    | `UiProtocolTests` | 7 | open → event → apply → close の往復、未知パネル、空フォーム |
+    | `MessageListControllerTests` | 10 | 並び順 / グリフ / 件数 / スコープ切替 / reveal |
+    | `WebviewScriptTests` | 14 | 括弧バランス / `innerHTML` 不使用 / 語彙一致 / ドメイン規則の再混入検出 |
+  - **Next (実機確認)**: VS Code で Reload Window 後、
+    (1) AutoConnect が従来どおり ↑↓←→/Enter/Esc で操作でき Apply で書き換わること
+    (2) Messages ペインの並び・グリフ・スコープ切替・クリックジャンプが従来どおりであること
+    (3) デスクトップで AutoConnect が従来どおり動くこと。
+    **publish 更新が必要** (`update-server.bat`、VS Code 終了後)
+  - **互換のため残置**: `rtl/autoConnect` / `rtl/autoConnectApply` と `AutoConnectTests`。
+    削除する場合は同テストも削除する
+  - **レンダラの語彙を増やすときは 4 か所を同時に直す**:
+    `UiNode.cs` / `uiRenderer.js` / `UiTreeRenderer.cs` / `WebviewScriptTests`
 
 - **module instance のアイコンが RtlEditor と違う (VerilogFile と同じアイコンになるべき) → 修正完了** (ビルド 0 errors、テスト 283 + sv-tests 1028 合格)
   - ユーザ報告: `module instanceのアイコンがRtlEditorのものと違います。module instanceもVerilogFileと同じアイコンになるべきです。`
