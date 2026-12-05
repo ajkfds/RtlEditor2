@@ -30,7 +30,7 @@
             // Extension host that CONNECTS to a server the C# debugger already
             // launched (SVLSP_SERVER_PORT) instead of spawning one. This is the
             // half that makes C# breakpoints bind; it is useless on its own.
-            "name": "Run Extension (connect to C# debug server)",
+            "name": "Run Extension (connect to C# debug server) [compound only]",
             "type": "extensionHost",
             "request": "launch",
             "args": [
@@ -64,15 +64,19 @@
             // extension code runs - no exthost log folder is created, so
             // nothing is diagnosable. Run "build-server" separately
             // (Ctrl+Shift+B) before starting the session.
+            // The WRAPPER, not the bare server: it is the binary the extension
+            // spawns, so a debug session exercises the same code path (settings
+            // plus the menu rows they contribute). The wrapper references the
+            // server, so a breakpoint in either assembly binds.
             "name": "Launch: SystemVerilog Language Server (C#)",
             "type": "coreclr",
             "request": "launch",
-            "program": "${workspaceFolder}/SystemVerilogLanguageServer/bin/Debug/net10.0/SystemVerilogLanguageServer.dll",
+            "program": "${workspaceFolder}/SystemVerilogLanguageServerWrapper/bin/Debug/net10.0/SystemVerilogLanguageServerWrapper.dll",
             "args": [
                 "--port",
                 "9250"
             ],
-            "cwd": "${workspaceFolder}/SystemVerilogLanguageServer",
+            "cwd": "${workspaceFolder}/SystemVerilogLanguageServerWrapper",
             "console": "internalConsole",
             "stopAtEntry": false,
             "env": {
@@ -92,7 +96,7 @@
             "name": "Extension + Language Server",
             "configurations": [
                 "Launch: SystemVerilog Language Server (C#)",
-                "Run Extension (connect to C# debug server)"
+                "Run Extension (connect to C# debug server) [compound only]"
             ],
             "stopAll": false
         }

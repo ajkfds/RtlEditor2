@@ -163,6 +163,45 @@
 
 ## 未解決課題
 
+- **VS Code で拡張と C# の両方をデバッグする (compound 起動)** → 整備完了
+  - ユーザ要求: `vscodeでVscodeExtensionを実行しつつ、vscodeでC#のコードのデバッグもしたい。`
+  - **仕組み**: `SVLSP_SERVER_PORT` が設定されていると、拡張はサーバを **spawn せず TCP で接続**する。
+    C# 側は `--port <n>` で待ち受ける。これで compound 起動
+    (`Launch: SystemVerilog Language Server (C#)` + `Run Extension (connect to C# debug server) [compound only]`)
+    が「C# をデバッガ所有で起動 + 拡張ホスト起動」の形で成立する
+  - **★ 実測 (このターン)**: Wrapper を `--port 9250` で起動 → 127.0.0.1:9250 へ接続 →
+    `initialize` (capabilities あり) / `didOpen` / `rtl/hierarchy` がすべて応答。**TCP 経路は動作する**
+  - **★ 実測 (起動時間)**: Wrapper が listen するまで **約 520 ms** (デバッガなし 3 回計測: 535/507/523 ms)
+  - **★ 修正1 (リポジトリ直下の `.vscode/launch.json` が素のサーバを指していた)**:
+    `RtlEditorVscodeExtension/.vscode` と `RtlEditor2.code-workspace` は前回 Wrapper に直したが、
+    **リポジトリをフォルダとして開いた場合に使われる** `.vscode/launch.json` が
+    `SystemVerilogLanguageServer.dll` のままだった → **拡張が spawn しないバイナリをデバッグする**状態。
+    `program` / `cwd` / `build-server` タスクを Wrapper に統一
+  - **★ 修正2 (接続待ち 4 秒は短すぎた)**: デバッガなしで 0.52 秒なので 4 秒でも足りるが、
+    **C# デバッガ配下はシンボル読み込みで遅い**。足りないと拡張は**無音で同梱サーバの spawn に
+    フォールバック**し、セッションは動くが **C# ブレークポイントが張れない** (まさに避けたい症状)。
+    → 既定を **20 秒**へ。`SVLSP_SERVER_CONNECT_TIMEOUT_MS` で上書き可。
+    エラーメッセージにも「C# 側がポートを bind できていない可能性」を追記
+  - **★ 修正3 (ポート使用中が無言で落ちていた)**: `TcpListener.Start()` の `SocketException` が
+    そのまま throw され、生のスタックトレースだけが出ていた。→ **どのポートが取れなかったか**と
+    **どうすればよいか (前のセッションを止める / 別ポート)** をログに出す
+  - **★ 修正4 (connect 設定の名前がファイル間で不揃い)**: 直下の `.vscode/launch.json` だけ
+    `[compound only]` が無く、単体起動を誘発しやすかった → 3 ファイルで統一
+  - **回帰テスト新設 (`DebugLaunchConfigTests`, 15 件)**: 3 つの launch 定義ファイル
+    (直下 / 拡張 / `.code-workspace`) について、C# 構成が **Wrapper を起動すること** /
+    両者の**ポートが一致すること** / `stopAll` が `false` であること /
+    connect 側の名前に `compound` が入っていること / `build-server` が Wrapper をビルドすること /
+    接続待ちが 10 秒以上であること
+    - **検証**: 直下の `launch.json` を stash で戻すと **2 件が失敗**することを実証
+  - **検証**: `dotnet build` 3 プロジェクト **0 errors** (ソリューション全体の 24 エラーは
+    稼働中の RtlEditor2.Desktop / Visual Studio による DLL ロック MSB3027/MSB3021 で本件と無関係) /
+    `dotnet test` **378 合格 / 1 失敗** (失敗は作業ツリーの `HoverContent.cs` 未コミット変更由来・既知)
+  - **Next (実機確認)**: VS Code で `RtlEditor2.code-workspace` を開く → `Ctrl+Shift+B` で
+    `build-server` → `Ctrl+Shift+D` で **Extension + Language Server** を選び `F5` →
+    (1) Extension Development Host が起動し RTL Hierarchy / hover / 補完が動く
+    (2) **C# 側のブレークポイント (例: `LspHandler.HandleInitialize`) で止まる**
+    (3) Extension Development Host で Reload Window しても再接続する
+
 - **AutoConnect の計算ロジックが二重管理になっている (デスクトップ版と LSP 版)** → 未着手
   - 現状: `CodeEditor2VerilogPlugin/CoreBridge/AutoConnectAdapter.cs` (LSP 用・UI フリー) と `CodeEditor2VerilogPlugin/Views/AutoConnectWindow.axaml.cs` の `ConnectionItem.GetCantidates()` (デスクトップ用・Avalonia) が **同じ照合規則を別実装で持っている**
     - 規則: ポート名と完全一致、または `_I` / `_O` / `_IO` を除いた名前と一致 (大文字小文字無視)
