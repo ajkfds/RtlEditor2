@@ -86,6 +86,80 @@
 
 ## 進行中タスク (最新・完了)
 
+- **`SystemVerilogLanguageServerWrapper` を拡張とサーバの間に介在させた → 実装完了**
+  (ビルド 0 errors、テスト **378 合格 / 1 失敗 (既知・本作業と無関係)**、コミット済み)
+  - ユーザ要求: `SystemVerilogLanguageServerとRtlEditorVscodeExtensionの間にSystemVerilogLanguageServerWrapperを介在させたい。
+    WrapperでSystemVerilogLanguageServerの各種設定を行ってSystemVerilogLanguageServerを触らずにユーザがメニュー等の機能を拡張できるようにしたい。`
+  - **確定した方針 (ユーザ決定)**: 案 A (インプロセス・ホスト) / ユーザ設定ディレクトリを含む / YAML の action は既存
+    `ActionKind` 限定 / ツールメニューも拡張対象 / 実行ファイル名は `SystemVerilogLanguageServerWrapper`
+  - **詳細は `memory/wrapper_architecture.md`** (本ファイルは要約)
+  - **★ 案 A を選んだ理由 (案 B = プロキシとの比較)**: メニュー行の可否判定は**parse 済みノード**から決まる
+    (そのファイルに parse 結果があるか、instance path があるか) ため、wire JSON しか見えないプロキシには判定できない。
+    さらに `package.json` 生成は**繊細なテキスト splice** (`HierarchyMenuManifest.WriteToPackageJson`) で、
+    複製がドリフトすると **Wrapper の行が無音でネイティブメニューに出ない**
+  - **サーバ側の継ぎ目 (1 回だけ・挙動不変)**
+    | 追加 | 内容 |
+    |---|---|
+    | `Server/LspServerOptions` | `MaxEagerParseFiles` (既定 200 = 旧 private const) / `ServerName` / `ServerVersion` / `Log` / `MenuContribution`。**既定はすべて旧ハードコード値** |
+    | `Server/IMenuContribution` | ホスト固有の行。id が自分のものでなければ **null を返しサーバの既定処理へ** (= 追加のみ可、組み込み行の再定義は不可) |
+    | `Server/LspServerHost` | `RunStdioAsync` / `RunTcpServerAsync` / `RunLoopAsync` (そのまま移設) |
+    | `Server/LspServerSelfTest` / `Server/LspManifestTools` | `--selftest` と生成 CLI の本体 (Wrapper からも実行できるように) |
+    | `Program.cs` | 上記を呼ぶ薄い殻。**引数・出力は完全互換** |
+    | `LspHandler` | `Options` プロパティ (settable = 既存 `new LspHandler(core)` は既定のまま) / `MaxEagerParseFiles` を const から移動 / `serverInfo` を Options から / `rtl/toolMenu`・`rtl/hierarchyMenu` に `contributedByHost` |
+  - **SystemVerilogCore 側 (UI フリーのまま)**
+    - `HierarchyMenuCatalog.Entry.ContributedByHost` / `ToolMenuCatalog.Entry.ContributedByHost` = ホストが実行する行。
+      `Register` は**組み込み行を置換できない** (両ホストが共有する行を片方だけ再定義するとメニューが食い違う)
+    - `ToolMenuCatalog` に **`Register` / `Unregister` を新設** (従来は拡張点が無かった)
+    - フックは**デリゲート** (`NavigateNodeMenuBuilder.ContributedRowReason` / `ContributedRowInvoker` /
+      `ToolMenuBuilder.ContributedToolReason`)。SystemVerilogCore はサーバの型を知らないため。
+      フックが null なら「どのホストも実行できない」= **行を出さずに unavailable として報告**
+  - **Wrapper (`SystemVerilogLanguageServerWrapper`、サブモジュール)**
+    | ファイル | 内容 |
+    |---|---|
+    | `Program.cs` | CLI (`--settings` を消費して残りを転送) + トランスポート選択 + `--wrapper-tool-commands` / `--write-sample-settings` |
+    | `WrapperSettings` / `WrapperSettingsLoader` | 設定の形と探索順。**探索順: `--settings` → `SVLSP_WRAPPER_SETTINGS` → 実行ファイル隣 → ユーザ設定ディレクトリ** |
+    | `WrapperMenuContribution` | 設定 → カタログ登録 + `IMenuContribution` の応答。**parse 結果 / ツリー / buffer は保持しない** |
+    | `WrapperServerOptions` | 設定 → `LspServerOptions`。**未設定はサーバ既定のまま** (0 や "" を書くと挙動が変わる) |
+  - **★ ユーザ設定ディレクトリを探索に入れた理由**: `<extension>/server/` は publish 出力で `update-server` が毎回空にする。
+    そこに置いた設定ファイルは次の更新で消えるため、実用の設定場所にならない
+  - **★ 壊れた設定でサーバを止めない**: 読めない / YAML 不正 / 未知キーは**既定値で起動**し 1 行ログ (`.setup.yaml` と同じ方針)
+  - **★ 実装中に踏んだ罠 1 (YAML の `: `)**: `label: Wrapper: Show Files` は plain scalar の途中に `: ` があるため
+    YAML が壊れる → **引用符で囲む**。サンプル設定もその形にした
+  - **★ 実装中に踏んだ罠 2 (アイコンのキー名)**: `CamelCaseNamingConvention` は先頭だけ小文字化するので
+    `VsCodeIcon` のキーは `vsCodeIcon` になる。`IgnoreUnmatchedProperties` のため `vscodeIcon` と書いても
+    **受理されて無音で無視**された → プロパティ名を **`icon`** に変更し、回帰テストで固定
+  - **★ 実装中に踏んだ罠 3 (自分のガードに弾かれた)**: 当初「行を `ContributedByHost = false` で再登録 → 実行 → 戻す」で
+    組み込み action を実行していたが、**戻す再登録が「組み込み行は置換不可」ガードに弾かれ**、行がマーカーを失った。
+    → カタログを書き換えず `NavigateNodeMenuBuilder.Invoke(..., runContributed: false)` で実行する形に変更
+  - **拡張側 (`RtlEditorVscodeExtension`)**
+    - `resolveServerCommand` / `resolveDebugServerCommand` が **Wrapper 優先**、素のサーバは後方互換でフォールバック
+    - `--wrapper-tool-commands` で**設定由来の id → command 表**を起動時に取得 (JS 側に写しを持たない)
+    - `systemverilogLsp.wrapperSettings` 設定 → `--settings`。**引数で渡す** (デバッグ起動でも同じ挙動にするため)
+    - `hierarchy.js` / `messageView.js` / `uiView.js` / `uiRenderer.js` は **無変更** (wire 不変)
+  - **スクリプト**: `bundle-server.js` / `make-vsix.js` / `update-server.bat` / `update-server.sh` (作業ツリーで削除されていたため復元) /
+    生成 3 本 (`generate-hierarchy-menu` / `generate-hover-grammar` / `generate-badge-icons`) を Wrapper に。
+    **publish 後に Wrapper と Server の両 DLL の存在を検証** (片方だけの束は起動するが何も答えない)
+  - **回帰テスト新設 (`WrapperSettingsTests`, 35 件)**: 設定の解析 / 既定値 / 設定→カタログ / 設定→サーバオプション /
+    登録 (組み込み行を置換できない・冪等) / 実行 (サーバの action 経由・再帰しない) / ツール行
+  - **検証**: `dotnet build RtlEditor2.sln` **0 errors** / `dotnet test` **378 合格 / 1 失敗**
+    (失敗は `HoverContent_BuildsModuleSignature` = **作業ツリーの `HoverContent.cs` の未コミット変更**
+    「`_Defined in:` をコメントアウト」が原因。本作業と無関係)
+  - **実測 (Wrapper を stdio で起動)**: `--selftest` が LSP 応答を返す / `--settings` の `server.name` が
+    `serverInfo.name` に反映 / 設定に足した行が `--hierarchy-menu-manifest` の `commands` と
+    `view/item/context` に現れる (icon も反映) / `--check-hierarchy-menu-manifest`・`--check-hover-grammar` が `[ok]`
+  - **コミット**: SystemVerilogCore `4bea917` / SystemVerilogLanguageServer `b4c5396` /
+    SystemVerilogLanguageServerWrapper `3a6f4e4` / RtlEditorVscodeExtension `bd34150` / メイン `b7775bf`
+  - **Next (実機確認)**
+    | # | 内容 |
+    |---|---|
+    | 1 | VS Code を完全終了 → `update-server.bat` (Wrapper が publish される) → Reload Window |
+    | 2 | 階層 / hover / 補完 / snippet / AutoConnect / Messages が従来どおり |
+    | 3 | `%APPDATA%\RtlEditor2\wrapper.settings.yaml` に 1 行足す → `Show Menu...` に即出る |
+    | 4 | `npm run generate-menu` → Reload → **ネイティブ右クリックメニュー**にも出る |
+    | 5 | F5 (compound) で Wrapper の C# にブレークポイントが張れる |
+  - **既知の制約**: ネイティブメニューは `package.json` の再生成が必要 (VS Code が `contributes` を読み込み時に 1 回だけ読む)。
+    `Show Menu...` は再生成なしで即反映される
+
 - **VS Code の AutoConnect で accept してもコードが更新されない → 修正完了**
   (ビルド 0 errors、テスト **344 合格 / 0 失敗**、sv-tests **1028 合格 / 0 失敗**、publish 済み)
   - ユーザ報告: `vscode extenstionのautoconnectでacceptしてもコードが更新されません`
