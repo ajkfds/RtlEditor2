@@ -89,12 +89,15 @@
 				// *before any extension code runs* - no exthost log folder is even
 				// created, so nothing is diagnosable. Build the server separately
 				// (Run Build Task > build-server) before starting the session.
-				"program": "${workspaceFolder:RtlEditor2}/SystemVerilogLanguageServer/bin/Debug/net10.0/SystemVerilogLanguageServer.dll",
+				// The WRAPPER, not the bare server: it is the binary the
+				// extension spawns, so a debug session exercises the same code
+				// path (settings plus the menu rows they contribute).
+				"program": "${workspaceFolder:RtlEditor2}/SystemVerilogLanguageServerWrapper/bin/Debug/net10.0/SystemVerilogLanguageServerWrapper.dll",
 				"args": [
 					"--port",
 					"9250"
 				],
-				"cwd": "${workspaceFolder:RtlEditor2}/SystemVerilogLanguageServer",
+				"cwd": "${workspaceFolder:RtlEditor2}/SystemVerilogLanguageServerWrapper",
 				"console": "internalConsole",
 				"stopAtEntry": false,
 				"env": {
@@ -131,16 +134,18 @@
 		"version": "2.0.0",
 		"tasks": [
 			{
+				// The WRAPPER is the build target: it is the binary the extension
+				// spawns, and building it builds the server it references.
 				"label": "build-server",
 				"type": "shell",
 				"command": "dotnet",
 				"args": [
 					"build",
-					"${workspaceFolder:RtlEditor2}/SystemVerilogLanguageServer/SystemVerilogLanguageServer.csproj",
+					"${workspaceFolder:RtlEditor2}/SystemVerilogLanguageServerWrapper/SystemVerilogLanguageServerWrapper.csproj",
 					"-clp:ErrorsOnly"
 				],
 				"options": {
-					"cwd": "${workspaceFolder:RtlEditor2}/SystemVerilogLanguageServer"
+					"cwd": "${workspaceFolder:RtlEditor2}/SystemVerilogLanguageServerWrapper"
 				},
 				"problemMatcher": "$msCompile",
 				"group": "build"

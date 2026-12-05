@@ -98,8 +98,17 @@ RtlEditor2/                                # Main repository (git add/commit her
 ├── CodeEditor2MarkdownPlugin/              # Markdown support (submodule)
 ├── CodeEditor2VivadoPlugin/                # Xilinx Vivado integration (submodule)
 ├── ajkCefGlue/                             # CEF support (submodule)
+├── SystemVerilogCore/                      # UI-free data / rules / parser (submodule)
+├── SystemVerilogLanguageServer/            # LSP server (submodule)
+├── SystemVerilogLanguageServerWrapper/     # Configures + extends the server (submodule)
+├── RtlEditorVscodeExtension/               # VS Code extension (submodule)
 └── TemplateEngineHost/                     # Template engine
 ```
+
+> The VS Code extension spawns **`SystemVerilogLanguageServerWrapper`**, which
+> runs the language server in-process after applying `wrapper.settings.yaml`.
+> The LSP protocol is unchanged; see `SystemVerilogLanguageServerWrapper/README.md`
+> and `memory/wrapper_architecture.md`.
 
 ### サブモジュール一覧
 
@@ -119,6 +128,10 @@ RtlEditor2/                                # Main repository (git add/commit her
 | `AjkLibs` | https://github.com/ajkfds/AjkLibs.git | 汎用ユーティリティライブラリ |
 | `AvaloniaEdit` | git@github.com:ajkfds/AvaloniaEdit.git | テキストエディタコントロール |
 | `ajkCefGlue` | git@github.com:ajkfds/ajkCefGlue.git | CEF (Chromium Embedded Framework) サポート |
+| `SystemVerilogCore` | git@github.com:ajkfds/SystemVerilogCore.git | UI フリーなデータ / 規則 / パーサ |
+| `SystemVerilogLanguageServer` | git@github.com:ajkfds/SystemVerilogLanguageServer.git | LSP サーバ |
+| `SystemVerilogLanguageServerWrapper` | https://github.com/ajkfds/SystemVerilogLanguageServerWrapper.git | サーバの設定・メニュー拡張（拡張が起動するバイナリ） |
+| `RtlEditorVscodeExtension` | https://github.com/ajkfds/RtlEditorVscodeExtension.git | VS Code 拡張 |
 
 ### コミット時の注意
 

@@ -29,6 +29,10 @@
   <ItemGroup>
     <ProjectReference Include="..\SystemVerilogCore\SystemVerilogCore.csproj" />
     <ProjectReference Include="..\SystemVerilogLanguageServer\SystemVerilogLanguageServer.csproj" />
+    <!-- The wrapper (the binary the extension spawns) is covered here: its
+         settings → catalog → wire path is the only place a user's menu
+         additions can break, and it is not reachable from the server alone. -->
+    <ProjectReference Include="..\SystemVerilogLanguageServerWrapper\SystemVerilogLanguageServerWrapper.csproj" />
   </ItemGroup>
 
   <!-- Phase 10: parser-backed adapter tests (references the real plugin) -->

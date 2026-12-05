@@ -41,6 +41,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LiveMarkdown.Avalonia.WaveD
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LiveMarkdown.Avalonia.DrawIo", "AjkAvaloniaLibs\LiveMarkdown.Avalonia.DrawIo\LiveMarkdown.Avalonia.DrawIo.csproj", "{FD1E3FEA-28BC-DA8B-FEC1-A6474FF76758}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SystemVerilogLanguageServerWrapper", "SystemVerilogLanguageServerWrapper\SystemVerilogLanguageServerWrapper.csproj", "{285061B7-AF9C-4CC7-B207-5FE87413711D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -119,6 +121,10 @@ Global
 		{FD1E3FEA-28BC-DA8B-FEC1-A6474FF76758}.Debug|x64.Build.0 = Debug|Any CPU
 		{FD1E3FEA-28BC-DA8B-FEC1-A6474FF76758}.Release|x64.ActiveCfg = Release|Any CPU
 		{FD1E3FEA-28BC-DA8B-FEC1-A6474FF76758}.Release|x64.Build.0 = Release|Any CPU
+		{285061B7-AF9C-4CC7-B207-5FE87413711D}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{285061B7-AF9C-4CC7-B207-5FE87413711D}.Debug|x64.Build.0 = Debug|Any CPU
+		{285061B7-AF9C-4CC7-B207-5FE87413711D}.Release|x64.ActiveCfg = Release|Any CPU
+		{285061B7-AF9C-4CC7-B207-5FE87413711D}.Release|x64.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
