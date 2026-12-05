@@ -244,6 +244,117 @@ public sealed class DebugLaunchConfigTests
         Assert.DoesNotContain("SystemVerilogLanguageServer/SystemVerilogLanguageServer.csproj", project);
     }
 
+    // ------------------------------------------------------------------
+    // Visual Studio as the C# host
+    // ------------------------------------------------------------------
+
+    private static string WrapperDir() => Path.Combine(RepoRoot(), "SystemVerilogLanguageServerWrapper");
+
+    /// <summary>
+    /// Visual Studio needs a launch profile that starts the wrapper with the
+    /// debug port, otherwise F5 there runs the stdio transport and the VS Code
+    /// extension can never connect to it.
+    /// </summary>
+    [Fact]
+    public void VisualStudio_HasAProfileThatOpensTheDebugPort()
+    {
+        string path = Path.Combine(WrapperDir(), "Properties", "launchSettings.json");
+        Assert.True(File.Exists(path),
+            "missing " + path + ": Visual Studio cannot start the wrapper on the debug port without it");
+
+        using JsonDocument document = JsonDocument.Parse(StripLineComments(File.ReadAllText(path)));
+        JsonElement profiles = document.RootElement.GetProperty("profiles");
+
+        JsonElement? debugProfile = null;
+        foreach (JsonProperty profile in profiles.EnumerateObject())
+        {
+            if (!profile.Value.TryGetProperty("commandLineArgs", out JsonElement args)) continue;
+            if ((args.GetString() ?? string.Empty).Contains("--port", StringComparison.Ordinal))
+            {
+                debugProfile = profile.Value;
+                break;
+            }
+        }
+
+        Assert.True(debugProfile.HasValue,
+            "no launch profile passes --port, so F5 in Visual Studio would use stdio and the " +
+            "VS Code extension could not connect to it");
+
+        // and the port it uses must be the one the extension connects to
+        int expected = ExtensionDebugPort();
+        string commandLine = debugProfile!.Value.GetProperty("commandLineArgs").GetString() ?? string.Empty;
+        Assert.Contains(expected.ToString(), commandLine);
+    }
+
+    /// <summary>
+    /// A launch profile without <c>commandLineArgs</c> must still exist: it is
+    /// the only way to hit a breakpoint in code that runs before the first LSP
+    /// request (argument parsing, settings loading).
+    /// </summary>
+    [Fact]
+    public void VisualStudio_HasAStdioProfileToo()
+    {
+        string path = Path.Combine(WrapperDir(), "Properties", "launchSettings.json");
+        using JsonDocument document = JsonDocument.Parse(StripLineComments(File.ReadAllText(path)));
+        JsonElement profiles = document.RootElement.GetProperty("profiles");
+
+        bool found = false;
+        foreach (JsonProperty profile in profiles.EnumerateObject())
+        {
+            bool hasArgs = profile.Value.TryGetProperty("commandLineArgs", out JsonElement args)
+                && !string.IsNullOrWhiteSpace(args.GetString());
+            if (!hasArgs) { found = true; break; }
+        }
+        Assert.True(found, "no stdio profile: code that runs before the first request would be " +
+            "reachable only by attaching");
+    }
+
+    /// <summary>
+    /// The Visual Studio workflow needs its own entry in the VS Code dropdown:
+    /// with the C# side started from Visual Studio the compound must NOT be
+    /// used, because it would launch a second server and the two would compete
+    /// for the port.
+    /// </summary>
+    [Fact]
+    public void VisualStudio_HasAMatchingVsCodeConfiguration()
+    {
+        string path = Path.Combine(ExtensionDir(), ".vscode", "launch.json");
+        using JsonDocument document = OpenLaunch(path, isWorkspace: false, out JsonElement launch);
+
+        int expected = ExtensionDebugPort();
+        bool found = false;
+        foreach (JsonElement configuration in launch.GetProperty("configurations").EnumerateArray())
+        {
+            string name = configuration.TryGetProperty("name", out JsonElement n)
+                ? n.GetString() ?? string.Empty
+                : string.Empty;
+            if (!name.Contains("Visual Studio", StringComparison.Ordinal)) continue;
+
+            // It must connect (not spawn) and use the same port.
+            Assert.Equal("extensionHost", configuration.GetProperty("type").GetString());
+            string port = configuration.GetProperty("env").GetProperty("SVLSP_SERVER_PORT").GetString()
+                ?? string.Empty;
+            Assert.Equal(expected.ToString(), port);
+            found = true;
+        }
+        Assert.True(found,
+            "no VS Code configuration named for the Visual Studio workflow; the dropdown gives " +
+            "no hint that the compound must not be used when Visual Studio hosts the C# side");
+    }
+
+    /// <summary>
+    /// The port the extension connects to (<c>SVLSP_SERVER_PORT</c> in the
+    /// extension's launch file).
+    /// </summary>
+    private static int ExtensionDebugPort()
+    {
+        string path = Path.Combine(ExtensionDir(), ".vscode", "launch.json");
+        using JsonDocument document = OpenLaunch(path, isWorkspace: false, out JsonElement launch);
+        JsonElement connect = FindConfiguration(launch, ConnectConfig);
+        string port = connect.GetProperty("env").GetProperty("SVLSP_SERVER_PORT").GetString() ?? string.Empty;
+        return int.Parse(port);
+    }
+
     /// <summary>
     /// The extension's connect budget must be long enough for a cold start under
     /// the debugger. Too short and it falls back to spawning the bundled server,

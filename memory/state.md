@@ -201,6 +201,31 @@
     (1) Extension Development Host が起動し RTL Hierarchy / hover / 補完が動く
     (2) **C# 側のブレークポイント (例: `LspHandler.HandleInitialize`) で止まる**
     (3) Extension Development Host で Reload Window しても再接続する
+  - **★ 追加 (Visual Studio で C# をデバッグする方法)**: ユーザ質問
+    `C#部をvisual studioでdebugする方法はある？` → **可能**。輸送路は同じで
+    「誰がサーバを起動するか」だけが変わる
+    | 手順 | 内容 |
+    |---|---|
+    | 1 | **Visual Studio** で `RtlEditor2.sln` を開き、スタートアッププロジェクトを `SystemVerilogLanguageServerWrapper` にし、起動プロファイル **Wrapper (debug with the VS Code extension)** で `F5` (`--port 9250` で待ち受け) |
+    | 2 | **VS Code** で `RtlEditorVscodeExtension` を開き、**Run Extension (C# server started from Visual Studio)** で `F5` |
+    - **★ 注意**: この場合 **compound は使わない** (2 つ目のサーバがポートを取り合う)
+    - **新規 `SystemVerilogLanguageServerWrapper/Properties/launchSettings.json`**: 2 プロファイル
+      - `Wrapper (debug with the VS Code extension)` = `--port 9250` (VS Code から接続する用)
+      - `Wrapper (stdio)` = 引数なし。**最初の LSP 要求より前に走るコード**
+        (引数解析 / 設定読み込み) に BP を置きたいとき用
+    - **VS Code 側に専用構成を追加**: `Run Extension (C# server started from Visual Studio)`
+      (ドロップダウンで「VS 主導」が分かるようにするため。既存の compound only と同内容 + 同じポート)
+    - **実測 (両プロファイル)**: `--port 9250` → クライアント接続 + `initialize` 応答 /
+      引数なし → stdin に framed `initialize` を書くと応答が返る。**両方とも動作**
+    - **回帰テスト追加 (`DebugLaunchConfigTests` 18 件へ)**: `--port` を渡すプロファイルの存在 /
+      stdio プロファイルの存在 / VS 用 VS Code 構成の存在とポート一致
+      - **検証**: VS Code 側の構成を stash で戻すと 1 件失敗することを実証
+    - **既知の制限**: **Edit and Continue は不可** (要求ハンドラはメッセージループ内で走り、
+      プロセスがポートを保持する)。停止 → 再ビルド → `F5` (拡張は Reload Window で再接続)
+    - **代替**: `dotnet run --project SystemVerilogLanguageServerWrapper -- --port 9250` で起動し、
+      Visual Studio の **Debug > Attach to Process** で `SystemVerilogLanguageServerWrapper` を選ぶ
+    - **ブレークポイントは両アセンブリで有効** (Wrapper が Server を参照して同一プロセスで
+      LSP ループを回すため、VS が両方のシンボルを読み込む)
 
 - **AutoConnect の計算ロジックが二重管理になっている (デスクトップ版と LSP 版)** → 未着手
   - 現状: `CodeEditor2VerilogPlugin/CoreBridge/AutoConnectAdapter.cs` (LSP 用・UI フリー) と `CodeEditor2VerilogPlugin/Views/AutoConnectWindow.axaml.cs` の `ConnectionItem.GetCantidates()` (デスクトップ用・Avalonia) が **同じ照合規則を別実装で持っている**
