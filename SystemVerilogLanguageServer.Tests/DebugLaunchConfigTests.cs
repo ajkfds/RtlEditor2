@@ -51,30 +51,43 @@ public sealed class DebugLaunchConfigTests
 
     private static string ExtensionDir() => Path.Combine(RepoRoot(), "RtlEditorVscodeExtension");
 
-    /// <summary>Every launch file that defines the compound setup.</summary>
-    public static IEnumerable<object[]> LaunchFiles()
+    /// <summary>
+    /// The ONE debug launch file: the repository root's.
+    /// </summary>
+    /// <remarks>
+    /// The configurations used to be duplicated in three places (root,
+    /// extension folder, .code-workspace). Keeping copies is how the port and the
+    /// binary path drift apart, so there is exactly one debug file now and the
+    /// other two are checked for the absence of a copy.
+    /// </remarks>
+    private static string DebugLaunchPath() => Path.Combine(RepoRoot(), ".vscode", "launch.json");
+
+    /// <summary>The release-check launch file that ships with the extension.</summary>
+    private static string ReleaseLaunchPath()
+        => Path.Combine(ExtensionDir(), ".vscode", "launch.json");
+
+    /// <summary>Every launch file in the repository (for the "no copies" checks).</summary>
+    public static IEnumerable<object[]> AllLaunchFiles()
     {
-        yield return new object[] { Path.Combine(RepoRoot(), ".vscode", "launch.json"), false };
-        yield return new object[] { Path.Combine(ExtensionDir(), ".vscode", "launch.json"), false };
-        yield return new object[] { Path.Combine(RepoRoot(), "RtlEditor2.code-workspace"), true };
+        yield return new object[] { Path.Combine(RepoRoot(), ".vscode", "launch.json") };
+        yield return new object[] { Path.Combine(ExtensionDir(), ".vscode", "launch.json") };
+        yield return new object[] { Path.Combine(RepoRoot(), "RtlEditor2.code-workspace") };
     }
 
     /// <summary>
-    /// Parses the launch section of <paramref name="path"/>.
+    /// Parses a launch file.
     /// </summary>
     /// <remarks>
     /// The caller owns the returned document: a JsonElement is only valid while
     /// its JsonDocument is alive, so disposing it here (the obvious-looking
     /// version) made every access throw ObjectDisposedException.
     /// </remarks>
-    private static JsonDocument OpenLaunch(string path, bool isWorkspace, out JsonElement launch)
+    private static JsonDocument OpenLaunch(string path, out JsonElement launch)
     {
-        // Both files may carry comments, so strip them before parsing.
+        // The files carry comments, so strip them before parsing.
         string text = StripLineComments(File.ReadAllText(path));
         JsonDocument document = JsonDocument.Parse(text);
-        launch = isWorkspace
-            ? document.RootElement.GetProperty("launch")
-            : document.RootElement;
+        launch = document.RootElement;
         return document;
     }
 
@@ -128,18 +141,17 @@ public sealed class DebugLaunchConfigTests
     }
 
     private const string ServerConfig = "Launch: SystemVerilog Language Server (C#)";
-    private const string ConnectConfig = "Run Extension (connect to C# debug server)";
+    private const string ConnectConfig = "Run Extension (connect to C# server";
 
     /// <summary>
     /// The C# session must launch the <b>wrapper</b>, because that is the binary
     /// the extension spawns. Launching the bare server debugs a different code
     /// path than the one under test.
     /// </summary>
-    [Theory]
-    [MemberData(nameof(LaunchFiles))]
-    public void ServerConfig_LaunchesTheWrapper(string path, bool isWorkspace)
+    [Fact]
+    public void ServerConfig_LaunchesTheWrapper()
     {
-        using JsonDocument document = OpenLaunch(path, isWorkspace, out JsonElement launch);
+        using JsonDocument document = OpenLaunch(DebugLaunchPath(), out JsonElement launch);
         JsonElement config = FindConfiguration(launch, ServerConfig);
 
         string program = config.GetProperty("program").GetString() ?? string.Empty;
@@ -152,11 +164,10 @@ public sealed class DebugLaunchConfigTests
     /// same port. A mismatch means the extension never finds the server and
     /// quietly spawns its own copy.
     /// </summary>
-    [Theory]
-    [MemberData(nameof(LaunchFiles))]
-    public void TheServerPortMatchesWhatTheExtensionConnectsTo(string path, bool isWorkspace)
+    [Fact]
+    public void TheServerPortMatchesWhatTheExtensionConnectsTo()
     {
-        using JsonDocument document = OpenLaunch(path, isWorkspace, out JsonElement launch);
+        using JsonDocument document = OpenLaunch(DebugLaunchPath(), out JsonElement launch);
         JsonElement server = FindConfiguration(launch, ServerConfig);
         JsonElement connect = FindConfiguration(launch, ConnectConfig);
 
@@ -178,11 +189,10 @@ public sealed class DebugLaunchConfigTests
     /// - no exthost folder, nothing in the logs, and it looks like the extension
     /// is broken.
     /// </summary>
-    [Theory]
-    [MemberData(nameof(LaunchFiles))]
-    public void TheCompoundDoesNotStopTheExtensionHostWhenTheServerFails(string path, bool isWorkspace)
+    [Fact]
+    public void TheCompoundDoesNotStopTheExtensionHostWhenTheServerFails()
     {
-        using JsonDocument document = OpenLaunch(path, isWorkspace, out JsonElement launch);
+        using JsonDocument document = OpenLaunch(DebugLaunchPath(), out JsonElement launch);
 
         JsonElement compound = launch.GetProperty("compounds").EnumerateArray()
             .First(c => c.GetProperty("name").GetString() == "Extension + Language Server");
@@ -198,22 +208,114 @@ public sealed class DebugLaunchConfigTests
     }
 
     /// <summary>
-    /// The connect half must not be offered as a standalone default: on its own
-    /// it waits, then spawns the bundled server, so C# breakpoints never bind.
+    /// The connect-only configuration must say, in its name, which port it
+    /// connects to. It does not start a server, and picking it by mistake (with
+    /// nothing listening) silently falls back to the bundled server, so the
+    /// dropdown entry has to be self-explanatory.
     /// </summary>
-    [Theory]
-    [MemberData(nameof(LaunchFiles))]
-    public void TheConnectHalfIsMarkedAsCompoundOnly(string path, bool isWorkspace)
+    [Fact]
+    public void TheConnectHalfNamesThePortItConnectsTo()
     {
-        using JsonDocument document = OpenLaunch(path, isWorkspace, out JsonElement launch);
+        using JsonDocument document = OpenLaunch(DebugLaunchPath(), out JsonElement launch);
 
-        JsonElement connect = launch.GetProperty("configurations").EnumerateArray()
-            .First(c => (c.GetProperty("name").GetString() ?? string.Empty).StartsWith(ConnectConfig));
-
-        // The name or its comment must warn; the name is the part that is
-        // visible in the dropdown.
+        JsonElement connect = FindConfiguration(launch, ConnectConfig);
         string name = connect.GetProperty("name").GetString() ?? string.Empty;
-        Assert.Contains("compound", name, StringComparison.OrdinalIgnoreCase);
+        string port = connect.GetProperty("env").GetProperty("SVLSP_SERVER_PORT").GetString()
+            ?? string.Empty;
+
+        Assert.Contains(port, name);
+    }
+
+    // ------------------------------------------------------------------
+    // one source of truth for the debug configurations
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// The debug configurations must exist in exactly ONE file.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// They used to be duplicated in three places: the repository root's
+    /// <c>.vscode/launch.json</c>, the extension's own
+    /// <c>.vscode/launch.json</c>, and the <c>launch</c> block of
+    /// <c>RtlEditor2.code-workspace</c>. That is how the port, the binary path
+    /// and the naming drifted apart: each copy was edited on its own, and a
+    /// session that used the stale copy failed in a way that pointed at the
+    /// wrong file.
+    /// </para>
+    /// <para>
+    /// The split is now by purpose:
+    /// </para>
+    /// <list type="bullet">
+    /// <item><b>root <c>.vscode/launch.json</c></b> - the debug scenarios (three
+    /// of them, see the file header);</item>
+    /// <item><b>extension <c>.vscode/launch.json</c></b> - the release check:
+    /// launch the extension with no debug transport, the way an installed .vsix
+    /// runs;</item>
+    /// <item><b><c>RtlEditor2.code-workspace</c></b> - no <c>launch</c> block at
+    /// all; VS Code reads the root file when the workspace is open.</item>
+    /// </list>
+    /// </remarks>
+    [Theory]
+    [MemberData(nameof(AllLaunchFiles))]
+    public void DebugConfigurations_LiveInOneFileOnly(string path)
+    {
+        if (path.EndsWith(".code-workspace", StringComparison.Ordinal))
+        {
+            // A launch block here would be a third copy.
+            string text = StripLineComments(File.ReadAllText(path));
+            using JsonDocument workspace = JsonDocument.Parse(text);
+            Assert.False(workspace.RootElement.TryGetProperty("launch", out _),
+                path + " must not carry a launch block: it would duplicate " + DebugLaunchPath());
+            return;
+        }
+
+        using JsonDocument document = JsonDocument.Parse(StripLineComments(File.ReadAllText(path)));
+        JsonElement root = document.RootElement;
+        bool isRootFile = path == DebugLaunchPath();
+
+        bool hasCompounds = root.TryGetProperty("compounds", out JsonElement compounds)
+            && compounds.GetArrayLength() > 0;
+
+        List<string> names = root.GetProperty("configurations").EnumerateArray()
+            .Select(c => c.TryGetProperty("name", out JsonElement n) ? n.GetString() ?? "" : "")
+            .ToList();
+
+        if (isRootFile)
+        {
+            // The debug file owns the scenarios and the compound.
+            Assert.True(hasCompounds, "the root launch.json must define the compound");
+            Assert.Contains(ServerConfig, names);
+            Assert.Contains(names, n => n.StartsWith(ConnectConfig, StringComparison.Ordinal));
+            Assert.Contains("Run Extension", names);
+        }
+        else
+        {
+            // The extension file is the release check: one plain entry, no
+            // compound, no debug transport. Anything more here is a copy.
+            Assert.False(hasCompounds,
+                path + " must not define a compound: that belongs to " + DebugLaunchPath());
+            Assert.Equal(new[] { "Run Extension" }, names);
+
+            JsonElement only = root.GetProperty("configurations")[0];
+            Assert.False(only.TryGetProperty("env", out _),
+                "the release check must not set a debug transport (it must behave like an installed .vsix)");
+        }
+    }
+
+    /// <summary>
+    /// The release check must spawn the bundled server, i.e. it must NOT set
+    /// <c>SVLSP_SERVER_PORT</c>. With that variable the extension expects a
+    /// server someone else started, which is not how a user runs it.
+    /// </summary>
+    [Fact]
+    public void ReleaseCheck_HasNoDebugTransport()
+    {
+        using JsonDocument document = OpenLaunch(ReleaseLaunchPath(), out JsonElement launch);
+        JsonElement only = launch.GetProperty("configurations")[0];
+
+        Assert.Equal("Run Extension", only.GetProperty("name").GetString());
+        Assert.False(only.TryGetProperty("env", out _));
     }
 
     /// <summary>
@@ -318,38 +420,27 @@ public sealed class DebugLaunchConfigTests
     [Fact]
     public void VisualStudio_HasAMatchingVsCodeConfiguration()
     {
-        string path = Path.Combine(ExtensionDir(), ".vscode", "launch.json");
-        using JsonDocument document = OpenLaunch(path, isWorkspace: false, out JsonElement launch);
+        // The connect-only entry is what a Visual Studio user picks, so it must
+        // exist in the ONE debug file and use the same port the Visual Studio
+        // launch profile opens. A separate entry named for Visual Studio is not
+        // needed: connecting is connecting, whichever process started the
+        // server, and two identical entries only made the dropdown longer.
+        using JsonDocument document = OpenLaunch(DebugLaunchPath(), out JsonElement launch);
+        JsonElement connect = FindConfiguration(launch, ConnectConfig);
 
-        int expected = ExtensionDebugPort();
-        bool found = false;
-        foreach (JsonElement configuration in launch.GetProperty("configurations").EnumerateArray())
-        {
-            string name = configuration.TryGetProperty("name", out JsonElement n)
-                ? n.GetString() ?? string.Empty
-                : string.Empty;
-            if (!name.Contains("Visual Studio", StringComparison.Ordinal)) continue;
-
-            // It must connect (not spawn) and use the same port.
-            Assert.Equal("extensionHost", configuration.GetProperty("type").GetString());
-            string port = configuration.GetProperty("env").GetProperty("SVLSP_SERVER_PORT").GetString()
-                ?? string.Empty;
-            Assert.Equal(expected.ToString(), port);
-            found = true;
-        }
-        Assert.True(found,
-            "no VS Code configuration named for the Visual Studio workflow; the dropdown gives " +
-            "no hint that the compound must not be used when Visual Studio hosts the C# side");
+        Assert.Equal("extensionHost", connect.GetProperty("type").GetString());
+        string port = connect.GetProperty("env").GetProperty("SVLSP_SERVER_PORT").GetString()
+            ?? string.Empty;
+        Assert.Equal(ExtensionDebugPort().ToString(), port);
     }
 
     /// <summary>
-    /// The port the extension connects to (<c>SVLSP_SERVER_PORT</c> in the
-    /// extension's launch file).
+    /// The port the extension connects to (<c>SVLSP_SERVER_PORT</c> in the debug
+    /// launch file).
     /// </summary>
     private static int ExtensionDebugPort()
     {
-        string path = Path.Combine(ExtensionDir(), ".vscode", "launch.json");
-        using JsonDocument document = OpenLaunch(path, isWorkspace: false, out JsonElement launch);
+        using JsonDocument document = OpenLaunch(DebugLaunchPath(), out JsonElement launch);
         JsonElement connect = FindConfiguration(launch, ConnectConfig);
         string port = connect.GetProperty("env").GetProperty("SVLSP_SERVER_PORT").GetString() ?? string.Empty;
         return int.Parse(port);

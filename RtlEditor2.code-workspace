@@ -3,133 +3,28 @@
 		{
 			// The folder needs an explicit name: in a .code-workspace file the
 			// plain ${workspaceFolder} variable cannot be resolved (a workspace
-			// may contain several folders), so launch.json / tasks.json entries
-			// defined here must use ${workspaceFolder:RtlEditor2} instead.
+			// may contain several folders), so the tasks defined below must use
+			// ${workspaceFolder:RtlEditor2} instead.
 			"name": "RtlEditor2",
 			"path": "."
 		}
 	],
 	"settings": {},
-	// F5 (Run and Debug) starts BOTH sides at once:
-	//   - "Run Extension" launches the Extension Development Host (TS/JS side)
-	//   - "Launch: SystemVerilog Language Server (C#)" launches the server
-	//     under the C# debugger (breakpoints in the server work)
-	// They talk over TCP on 127.0.0.1:9250 instead of stdio: the extension
-	// reads SVLSP_SERVER_PORT and connects to the already-running server
-	// instead of spawning it (see RtlEditorVscodeExtension/extension.js).
+	// Debug configurations are NOT duplicated here. They live in one place:
 	//
-	// The same configurations also live in RtlEditorVscodeExtension/.vscode/launch.json
-	// so opening that folder directly still works.
-	"launch": {
-		"version": "0.2.0",
-		"configurations": [
-			{
-				// Extension host only. The server is spawned over stdio, so C#
-				// breakpoints do NOT bind here (the spawned server is the
-				// published DLL under RtlEditorVscodeExtension/server/, not the
-				// Debug build). Use "Extension + Language Server" for C#.
-				"name": "Run Extension",
-				"type": "extensionHost",
-				"request": "launch",
-				"args": [
-					"--extensionDevelopmentPath=${workspaceFolder:RtlEditor2}/RtlEditorVscodeExtension"
-				],
-				"outFiles": [
-					"${workspaceFolder:RtlEditor2}/RtlEditorVscodeExtension/*.js"
-				],
-				"sourceMaps": false,
-				"resolveSourceMapLocations": [
-					"${workspaceFolder:RtlEditor2}/RtlEditorVscodeExtension/*.js"
-				],
-				"skipFiles": [
-					"${workspaceFolder:RtlEditor2}/RtlEditorVscodeExtension/server/**"
-				],
-				"internalConsoleOptions": "openOnSessionStart"
-			},
-			{
-				// HALF OF A PAIR - do not start this on its own.
-				//
-				// This configuration only CONNECTS to a language server that the
-				// C# debugger has already launched (SVLSP_SERVER_PORT). It does
-				// not start one. Run it alone and the extension waits 4s, then
-				// spawns the PUBLISHED server under server/, so C# breakpoints
-				// never bind - which looks like "JS debugs, C# does not".
-				//
-				// Use the "Extension + Language Server" compound, which starts
-				// "Launch: SystemVerilog Language Server (C#)" first.
-				"name": "Run Extension (connect to C# debug server) [compound only]",
-				"type": "extensionHost",
-				"request": "launch",
-				"args": [
-					"--extensionDevelopmentPath=${workspaceFolder:RtlEditor2}/RtlEditorVscodeExtension"
-				],
-				"env": {
-					"SVLSP_SERVER_PORT": "9250"
-				},
-				"outFiles": [
-					"${workspaceFolder:RtlEditor2}/RtlEditorVscodeExtension/*.js"
-				],
-				"sourceMaps": false,
-				"resolveSourceMapLocations": [
-					"${workspaceFolder:RtlEditor2}/RtlEditorVscodeExtension/*.js"
-				],
-				"skipFiles": [
-					"${workspaceFolder:RtlEditor2}/RtlEditorVscodeExtension/server/**"
-				],
-				"internalConsoleOptions": "openOnSessionStart"
-			},
-			{
-				"name": "Launch: SystemVerilog Language Server (C#)",
-				"type": "coreclr",
-				"request": "launch",
-				// No preLaunchTask here on purpose. A failing build (DLL locked by
-				// a running server / lingering testhost, which prints
-				// MSB3027/MSB3021) aborts the compound launch, and the extension
-				// host utility process then dies with SIGABRT (exit code 134)
-				// *before any extension code runs* - no exthost log folder is even
-				// created, so nothing is diagnosable. Build the server separately
-				// (Run Build Task > build-server) before starting the session.
-				// The WRAPPER, not the bare server: it is the binary the
-				// extension spawns, so a debug session exercises the same code
-				// path (settings plus the menu rows they contribute).
-				"program": "${workspaceFolder:RtlEditor2}/SystemVerilogLanguageServerWrapper/bin/Debug/net10.0/SystemVerilogLanguageServerWrapper.dll",
-				"args": [
-					"--port",
-					"9250"
-				],
-				"cwd": "${workspaceFolder:RtlEditor2}/SystemVerilogLanguageServerWrapper",
-				"console": "internalConsole",
-				"stopAtEntry": false,
-				"env": {
-					"DOTNET_ENVIRONMENT": "Development"
-				}
-			}
-		],
-		"compounds": [
-			{
-				"name": "Extension + Language Server",
-				"configurations": [
-					"Launch: SystemVerilog Language Server (C#)",
-					"Run Extension (connect to C# debug server) [compound only]"
-				],
-				// The server must be listening before the extension host tries
-				// to connect. The extension retries for 4s and then falls back
-				// to spawning the server itself, so the order is not critical -
-				// but a fallback means the C# session is NOT used (no C#
-				// breakpoints), which is why the server is listed first.
-				//
-				// stopAll MUST stay false. With true, a failure of the C# server
-				// session (a failing preLaunchTask, a port already in use, the
-				// debugger detaching, ...) also kills the extension host. That
-				// shows up as "the extension failed to start" with the host
-				// exiting with code 134 *before any extension code runs* - no
-				// exthost log folder is even created, so nothing is diagnosable.
-				// Keeping it false lets the extension host survive and fall back
-				// to spawning the server over stdio.
-				"stopAll": false
-			}
-		]
-	},
+	//   <repo>/.vscode/launch.json
+	//
+	// VS Code reads that file when this workspace is open, so F5 offers the same
+	// three scenarios: "Run Extension", the "Extension + Language Server"
+	// compound, and "Run Extension (connect to C# server :9250)".
+	//
+	// The release check (launch the extension with no debug transport, the way
+	// an installed .vsix runs) lives with the extension:
+	//
+	//   RtlEditorVscodeExtension/.vscode/launch.json
+	//
+	// A copy here was removed because keeping three copies of the same
+	// configurations is how the port and the binary path drift apart.
 	"tasks": {
 		"version": "2.0.0",
 		"tasks": [

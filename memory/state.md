@@ -226,6 +226,34 @@
       Visual Studio の **Debug > Attach to Process** で `SystemVerilogLanguageServerWrapper` を選ぶ
     - **ブレークポイントは両アセンブリで有効** (Wrapper が Server を参照して同一プロセスで
       LSP ループを回すため、VS が両方のシンボルを読み込む)
+  - **★ launch.json の重複を解消 (ユーザ要求: 「必要なものだけに絞りたい」)**
+    - **着手前の実測**: launch 定義が **3 ファイルに重複**していた
+      (リポジトリ直下 `.vscode/launch.json` / `RtlEditorVscodeExtension/.vscode/launch.json` /
+      `RtlEditor2.code-workspace` の `launch` ブロック)。
+      しかも**内容がドリフト**していた (`[compound only]` の有無、4s/20s の記述、
+      `Run Extension (C# server started from Visual Studio)` が拡張側にしか無い等)
+    - **新しい分担 (目的で分ける)**
+      | ファイル | 役割 | 内容 |
+      |---|---|---|
+      | **`<repo>/.vscode/launch.json`** | **デバッグ用 (唯一の定義元)** | 3 シナリオ: `Run Extension` / `Extension + Language Server` (compound) / `Run Extension (connect to C# server :9250)` |
+      | **`RtlEditorVscodeExtension/.vscode/launch.json`** | **リリース確認用** | `Run Extension` 1 件のみ。**デバッグ輸送を設定しない** = インストール済み `.vsix` と同じ挙動 |
+      | **`RtlEditor2.code-workspace`** | `launch` ブロックを**削除** | ワークスペースを開いても直下のファイルが読まれるため、3 つ目のコピーになる |
+    - **`Run Extension (C# server started from Visual Studio)` を削除**: 接続専用の
+      `Run Extension (connect to C# server :9250)` と**同一内容**だったため。
+      接続はどのプロセスがサーバを起動したかに関係なく同じ仕事なので、
+      名前だけ違う 2 件はドロップダウンを長くするだけだった
+    - **`Run Extension (connect to C# debug server) [compound only]` を
+      `Run Extension (connect to C# server :9250)` に改名**: 「やってはいけないこと」ではなく
+      「何をするか (9250 に接続する)」を名前にした
+    - **回帰テスト (`DebugLaunchConfigTests` 14 件へ再構成)**:
+      - **`DebugConfigurations_LiveInOneFileOnly`**: `.code-workspace` に `launch` が**無いこと** /
+        直下ファイルが 3 シナリオと compound を持つこと / 拡張側は **`Run Extension` 1 件のみで
+        compound も `env` も無いこと**
+      - `ReleaseCheck_HasNoDebugTransport`: リリース確認用が `SVLSP_SERVER_PORT` を設定しないこと
+      - 既存: Wrapper を起動 / ポート一致 / `stopAll` false / 接続専用の名前にポートが入る /
+        `build-server` が Wrapper / 接続待ち 10 秒以上 / VS プロファイル 2 種
+      - **検証**: `.code-workspace` に launch を戻すと `must not carry a launch block` で**失敗**することを実証
+    - **検証**: `dotnet test` **406 合格 / 1 失敗** (失敗は `HoverContent.cs` の未コミット変更由来・既知)
 
 - **AutoConnect の計算ロジックが二重管理になっている (デスクトップ版と LSP 版)** → 未着手
   - 現状: `CodeEditor2VerilogPlugin/CoreBridge/AutoConnectAdapter.cs` (LSP 用・UI フリー) と `CodeEditor2VerilogPlugin/Views/AutoConnectWindow.axaml.cs` の `ConnectionItem.GetCantidates()` (デスクトップ用・Avalonia) が **同じ照合規則を別実装で持っている**
