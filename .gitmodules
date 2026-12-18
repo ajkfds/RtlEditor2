@@ -49,3 +49,6 @@ url=git@github.com:ajkfds/AvaloniaEdit.git
 [submodule "SystemVerilogLanguageServerWrapper"]
 	path = SystemVerilogLanguageServerWrapper
 	url = https://github.com/ajkfds/SystemVerilogLanguageServerWrapper.git
+[submodule "SimpleLLMAgent"]
+	path = SimpleLLMAgent
+	url = https://github.com/ajkfds/SimpleLLMAgent.git
