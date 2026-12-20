@@ -195,6 +195,38 @@
     `WorkspaceHierarchyTests` **48 合格 / 0 失敗**
   - コミット: SystemVerilogCore `f8ba5b9` / SystemVerilogLanguageServer `008fc5b` / メイン `6a5e509`
 
+## 直近の修正 (完了・第2弾)
+
+- **複数 module ファイルの instance で「A 以外が常に invalid」「expand/collapse が共有」→ 修正完了**
+  - 前回 (`6a5e509` / `f8ba5b9`) は **蓄積** を止めたが、**症状の本体は残っていた**
+  - **真の原因 (`skipBlock`)**: `TargetBuildingBlockName` 指定時 (= 1 block だけを parse する
+    instance parse) に、**skip した兄弟 block を `Inactivated` で塗り**、
+    `AppendBlock(..., defaultClose: true)` で **fold region まで登録**していた
+    | 症状 | 機序 |
+    |---|---|
+    | 常に A 以外が invalid | 制限 parse の結果は **その block のもの**。兄弟の灰が
+      表示中の document に載り、parse された block だけ色が残る |
+    | expand/collapse が共有 | 兄弟ごとに `defaultClose: true` の region ができるため、
+      同じファイルの全 instance が同じ折り畳み状態になる |
+  - **修正 (`SystemVerilogCore/Verilog/BuildingBlocks/Root.cs`)**: `skipBlock` は
+    **色を塗らない・fold region を作らない**。全体 parse の `generate` 無効化の灰は別経路なので影響なし
+  - 回帰テスト: クリックした block がハイライトされること (常に先頭でないこと)、
+    兄弟が fold region でないことを assert。**修正を戻すと失敗**することを実証
+
+- **SystemVerilog Messages が wait のままで何も表示されない → 修正完了**
+  - **原因 (webview handshake 欠落)**: レンダラーは `ready` を送っておらず、
+    `messageView.js` は `ready` を受けるまで `rtl/ui/open` を呼ばない設計だった。
+    さらに webview の script 実行前に届いた `postMessage` は VS Code が **破棄**するため、
+    初回 tree が失われて **永久に空** のまま (サーバ側は正常応答)
+  - **修正**: `uiRenderer.js` が初回描画後に `{ type: 'ready' }` を post。
+    `messageView.js` はその handshake を受けてから取得する
+    (`uiView.js` は tree を document に埋め込むため元々 race しない)
+  - 回帰テスト新設 (`WebviewScriptTests.Renderer_AnnouncesReadinessAndTheMessagesPaneWaitsForIt`)。
+    **修正を戻すと失敗**することを実証
+  - 検証: `dotnet build RtlEditor2.sln` **0 errors** /
+    `dotnet test --filter FullyQualifiedName!~ParseSvTestFile` **401 合格 / 8 失敗** (既知の環境依存のみ)
+  - コミット: SystemVerilogCore `37b9a00` / RtlEditorVscodeExtension `668c017` / メイン `dc234b7`
+
 ## 未解決課題
 
 - **VS Code で拡張と C# の両方をデバッグする (compound 起動)** → 整備完了
