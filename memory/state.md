@@ -261,6 +261,36 @@
   `dotnet test --filter FullyQualifiedName!~ParseSvTestFile` **403 合格 / 8 失敗** (既知の環境依存のみ)
 - コミット: RtlEditorVscodeExtension `4f64fa9` / Tests `c05ee06` / メイン `b25fc6e`
 
+## 直近の修正 (完了・第4弾)
+
+- **実測で切り分けをやり直した**。プローブで **サーバの実応答を確認**:
+  `rtl/ui/open (kind=messages)` は `scope=active` / `scope=workspace` の両方で
+  **正しい tree を返す** (counts / sev / loc / text 行つき)。`UiProtocolTests` 7 件も合格。
+  → **Messages の不具合はサーバではなくクライアント**と確定
+
+- **SystemVerilog Messages が空のまま → 修正完了 (未検証・実機確認が必要)**
+  - **原因1 (無音失敗)**: `messageView.js` の `refresh()` が失敗経路をすべて
+    `return` で終えていた。**ペインが空**なのか**リクエスト失敗**なのか区別できず、
+    診断不能だった → `showProblem()` で **理由をペインに描画** するよう変更
+  - **原因2 (webview ロード競合)**: サーバ応答をそのまま `postMessage` していた。
+    VS Code は **webview の script 実行前の postMessage を破棄**するため、
+    サーバが速いと tree が失われる → **`pendingTree` に保留し、`ready` handshake で flush**
+  - **原因3 (`const` の TDZ)**: `semanticTokensChanged` を `wireClient` より **下** で
+    `const` 宣言していた。`wireClient` が参照するため **TDZ で throw** しうる
+    → `var` + provider 登録時に生成 + null ガード
+
+- **複数 module の instance ハイライト → 前回の semantic token 修正を維持**
+  - サーバ側は `MultiModuleInstanceResolutionTests` で **instance ごとに正しく解決**することを実測済み
+  - `onDidChangeSemanticTokens` + `fireSemanticTokensChanged()` で再要求する実装は前回のまま
+
+- 検証: `dotnet build RtlEditor2.sln -clp:ErrorsOnly` **0 errors** /
+  `dotnet test --filter FullyQualifiedName!~ParseSvTestFile` **404 合格 / 8 失敗** (既知の環境依存のみ) /
+  `WebviewScriptTests` **24 合格**
+- コミット: RtlEditorVscodeExtension `914bafb` / Tests `81407a6` / メイン `038f9cc`
+- **★ 未解決**: 実機での動作確認ができていない。次にやるべきは
+  `Reload Window` 後の (1) Messages ペインに **理由のテキストが出るか**
+  (2) instance クリックでハイライトが切り替わるか の確認
+
 ## 未解決課題
 
 - **VS Code で拡張と C# の両方をデバッグする (compound 起動)** → 整備完了
