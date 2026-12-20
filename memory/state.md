@@ -161,6 +161,40 @@
     `Show Menu...` は再生成なしで即反映される
 
 
+## 直近の修正 (完了)
+
+- **複数 module ファイルを他ファイルから instance 化すると、全 instance が invalid 表示になり
+  expand/collapse 状態も共有される** → 修正完了 (ビルド 0 errors、テスト 400 合格 / 8 失敗 (既知)、コミット済み)
+  - ユーザ報告: `複数module A,B,Cが定義されている１ファイルがあったとき、別のファイルのmodule Dから、
+    instance A,B,Cをつくった時の挙動がおかしい。instance A,B,Cのすべてのmoduleがinvalidハイライトになっており、
+    Aのシンタックスハイライトが生きているよう。blockのexpand/collapse状態も同じものが使われている。`
+  - **根本原因 (1 つで 2 症状)**: パーサは colour span / fold region を **append するだけ**で、
+    ホストが所有するバッファを再 parse すると **前のパスの分が残る**
+    | 症状 | 機序 |
+    |---|---|
+    | B, C が invalid / A だけ生きている | `ParseInstanceAsync` が `CreateDocument` 経由で **ファイルの live buffer** を掴み、instance として parse した。multi-block ファイルでは **skip した兄弟 block を `Inactivated` で塗る**ため、その灰が live buffer に残った (A は実際に parse された block なので生きていた) |
+    | expand/collapse 状態が共有される | fold region も append のみ。instance を辿るたびに積み上がり、全 instance が同じ merged list を見ていた |
+  - **修正1 (`SystemVerilogCore/Parsing/ParseEngine.cs`)**: `ParseInstanceAsync` は
+    `hostDocument` が渡されない限り **`file.VerilogTextDocument` にフォールバックしない** (捨てバッファを使う)。
+    instance の色は instance のもので、ファイルのものではない
+  - **修正2 (同 `ResetPaint`)**: live buffer を再 parse する前に、これから置き換える paint を消す
+  - **修正3 (`SystemVerilogCore/Documents/EditableTextDocument.cs`)**: `ResetPaint()` 新設 (`Colors` / `FoldRegions` を Clear)
+  - **修正4 (`SystemVerilogLanguageServer/Server/InMemorySystemVerilogCore.cs` `ParseInstanceItem`)**:
+    階層展開の instance parse に live buffer を渡さない (子を知るためだけの parse)
+  - **★ クリック経路 (`ParseAndApplyInstance`) は逆で、live buffer を渡したまま**。
+    開いている文書を「その instance として」表示するケースなので、`ResetPaint` で積み上がりだけ防ぐ
+  - **★ エディタ (`CodeDocument`) は変更不要と確認**: parse ごとに別 document に塗り、
+    `CopyColorMarkFrom` が `TextColors.LineInformation` を **代入で置換**する (merge しない) ため蓄積しない
+  - **回帰テスト新設 (`WorkspaceHierarchyTests.MultiModuleFile_KeepsHighlighting_WhenOneBlockIsInstantiated`)**:
+    A/B/C + D の構成で instance を 3 回クリックし、paint が **1 回分**であることを assert
+    - **修正を戻すと span 数が 16 → 30 に増えて失敗**することを実証
+  - 検証: `dotnet build RtlEditor2.sln -clp:ErrorsOnly` **0 errors** /
+    `dotnet test --filter FullyQualifiedName!~ParseSvTestFile` **400 合格 / 8 失敗**
+    (8 件は環境依存のみ: sv_tests コーパス無し 5 / 同梱サーバ未 publish 1 / `HoverContent` の既知 1 ほか。
+    修正前も同じ 8 件で **regression なし**、合格数は新規テスト分 +1) /
+    `WorkspaceHierarchyTests` **48 合格 / 0 失敗**
+  - コミット: SystemVerilogCore `f8ba5b9` / SystemVerilogLanguageServer `008fc5b` / メイン `6a5e509`
+
 ## 未解決課題
 
 - **VS Code で拡張と C# の両方をデバッグする (compound 起動)** → 整備完了
