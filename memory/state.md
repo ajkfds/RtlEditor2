@@ -227,6 +227,40 @@
     `dotnet test --filter FullyQualifiedName!~ParseSvTestFile` **401 合格 / 8 失敗** (既知の環境依存のみ)
   - コミット: SystemVerilogCore `37b9a00` / RtlEditorVscodeExtension `668c017` / メイン `dc234b7`
 
+## 直近の修正 (完了・第3弾)
+
+- **実測で原因を特定した (推測をやめた)**。`SystemVerilogLanguageServer.Tests/MultiModuleInstanceResolutionTests.cs`
+  相当のプローブで **サーバの応答を実際に観測** した結果:
+  `u_a` クリック → colouredModules=[a] / `u_b` → [b] / `u_c` → [c]。
+  **サーバ側は正しく instance ごとに解決していた** = 原因はクライアント側だった
+
+- **複数 module ファイルの instance が「常に A 以外 invalid」→ 修正完了**
+  - **真の原因 (semantic token の再要求が無い)**: 拡張は
+    `registerDocumentSemanticTokensProvider` を登録していたが、
+    `onDidChangeSemanticTokens` を **公開していなかった**。
+    VS Code は「文書のテキストが変わった」ときしか provider に再問い合わせしないため、
+    `rtl/reparse` でサーバの parse 結果が変わっても **エディタの色は最初の parse のまま固定**。
+    結果、どの instance をクリックしても **最初に parse された module の色** が残り、
+    「A だけハイライトが生きている」ように見えていた
+  - **修正 (`RtlEditorVscodeExtension/extension.js`)**: `semanticTokensChanged` (EventEmitter) を新設し、
+    provider に `onDidChangeSemanticTokens: semanticTokensChanged.event` を渡す
+  - **発火点**: (1) instance クリック後 (`hierarchy.js` の `reparseAndRefresh` が
+    `onParsed` コールバックで通知) (2) `rtl/hierarchyInvalidated` push (保存 / 外部変更)
+  - **★ 重要**: `rtl/reparse` はテキストを変えないので、**この通知が無いと色は絶対に更新されない**
+  - 回帰テスト: `WebviewScriptTests.SemanticTokens_AreRefreshedAfterAnInstanceReparse`
+    (**修正を戻すと失敗**することを実証)
+
+- **SystemVerilog Messages が wait のまま → handshake を追加 (実機確認待ち)**
+  - 前回 `uiRenderer.js` に `{ type: 'ready' }` の post を追加済み。
+    サーバ側 (`rtl/ui/open` messages) は `UiProtocolTests` 7 件 + `MessageListControllerTests` で正常を確認済み
+  - **追加の防御**: `resolveWebviewView` 末尾の `this.refresh()` を維持し、
+    handshake が来なくても初回取得することを回帰テストで固定
+    (`Renderer_AnnouncesReadinessAndTheMessagesPaneWaitsForIt`)
+
+- 検証: `dotnet build RtlEditor2.sln -clp:ErrorsOnly` **0 errors** /
+  `dotnet test --filter FullyQualifiedName!~ParseSvTestFile` **403 合格 / 8 失敗** (既知の環境依存のみ)
+- コミット: RtlEditorVscodeExtension `4f64fa9` / Tests `c05ee06` / メイン `b25fc6e`
+
 ## 未解決課題
 
 - **VS Code で拡張と C# の両方をデバッグする (compound 起動)** → 整備完了
