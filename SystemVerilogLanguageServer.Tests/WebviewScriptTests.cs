@@ -286,6 +286,34 @@ public class WebviewScriptTests
     }
 
     /// <summary>
+    /// Clicking an RTL Hierarchy instance re-parses the opened document AS that
+    /// instance. The TEXT does not change, so VS Code would never re-request the
+    /// semantic tokens on its own: the editor kept the colours of whichever
+    /// instance was parsed first, which is the reported "always A stays
+    /// highlighted, B and C are invalid".
+    /// </summary>
+    /// <remarks>
+    /// A document semantic-token provider must therefore expose
+    /// <c>onDidChangeSemanticTokens</c>, and the instance-click path
+    /// (<c>rtl/reparse</c>) must fire it. Both halves are pinned here because
+    /// either one alone leaves the colours frozen.
+    /// </remarks>
+    [Fact]
+    public void SemanticTokens_AreRefreshedAfterAnInstanceReparse()
+    {
+        string ext = StripComments(ReadScript("extension.js"));
+        // the provider exposes the event VS Code listens on
+        Assert.Contains("onDidChangeSemanticTokens", ext);
+        // and something fires it
+        Assert.Contains("fireSemanticTokensChanged", ext);
+
+        string hierarchy = StripComments(ReadScript("hierarchy.js"));
+        // the reparse path reports that the parse result changed
+        Assert.Contains("onParsed", hierarchy);
+        Assert.Contains("rtl/reparse", hierarchy);
+    }
+
+    /// <summary>
     /// The renderer must tell its host that it is live, and the Messages pane
     /// must wait for that before posting a tree.
     /// </summary>
@@ -307,6 +335,16 @@ public class WebviewScriptTests
         Assert.Contains("message.type === 'ready'", pane);
         // the first fetch must be driven by that handshake
         Assert.Contains("this.refresh()", pane);
+
+        // The pane must ALSO fetch on its own: the handshake covers the "script
+        // is live" race, but a webview restored from a cached document (or a
+        // host that never posts ready) would otherwise stay blank forever.
+        // resolveWebviewView has to end with a refresh, so the pane never
+        // depends on a single message to show anything at all.
+        int resolve = pane.IndexOf("resolveWebviewView", StringComparison.Ordinal);
+        Assert.True(resolve >= 0, "messageView.js must implement resolveWebviewView");
+        string body = pane.Substring(resolve);
+        Assert.Contains("this.refresh()", body);
     }
 
     // ------------------------------------------------------------------
