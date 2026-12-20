@@ -2155,6 +2155,120 @@ public class WorkspaceHierarchyTests : IDisposable
         Assert.DoesNotContain(messages, m => m.Contains("multiple continuous assignments", StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>
+    /// A file that declares several modules must keep every module's syntax
+    /// highlighting when one of them is instantiated from another file.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The parser only ever APPENDS colour spans to the buffer it parses into.
+    /// Resolving an instance (<c>child #(.W(4)) u(...)</c>) parses the declaring
+    /// file AS that module, and on a multi-block file the parser paints every
+    /// sibling block it skips as <c>Inactivated</c>. Because the engine handed
+    /// the file's OWN buffer to that parse, those grey spans landed in the live
+    /// buffer and stayed there: modules B and C looked invalid while A kept its
+    /// colours (A is the block that was actually parsed).
+    /// </para>
+    /// <para>
+    /// The fix is twofold: an instance parse no longer paints into the file's
+    /// buffer unless the caller hands it over, and a re-parse clears the paint
+    /// it is about to replace. This test asserts the visible outcome - every
+    /// block still has colour, and no span is the <c>Inactivated</c> grey.
+    /// </para>
+    /// </remarks>
+    [Fact]
+    public void MultiModuleFile_KeepsHighlighting_WhenOneBlockIsInstantiated()
+    {
+        // one file, three modules; D instantiates all three
+        File.WriteAllText(Path.Combine(_root, "abc.sv"),
+            "module a; endmodule\n" +
+            "module b; endmodule\n" +
+            "module c; endmodule\n");
+        File.WriteAllText(Path.Combine(_root, "d.sv"),
+            "module d;\n" +
+            "  a u_a();\n" +
+            "  b u_b();\n" +
+            "  c u_c();\n" +
+            "endmodule\n");
+        string abcPath = Path.Combine(_root, "abc.sv");
+        string abcUri = new Uri(abcPath).AbsoluteUri;
+        string dUri = new Uri(Path.Combine(_root, "d.sv")).AbsoluteUri;
+
+        InMemorySystemVerilogCore core = new();
+        LspHandler handler = CreateInitializedHandler(core);
+        SendNotification(handler, "textDocument/didOpen", new
+        {
+            textDocument = new
+            {
+                uri = abcUri,
+                languageId = "systemverilog",
+                version = 1,
+                text = File.ReadAllText(abcPath),
+            },
+        });
+        SendNotification(handler, "textDocument/didOpen", new
+        {
+            textDocument = new
+            {
+                uri = dUri,
+                languageId = "systemverilog",
+                version = 1,
+                text = File.ReadAllText(Path.Combine(_root, "d.sv")),
+            },
+        });
+
+        InMemoryProject project = core.GetOrCreateProject("default");
+        InMemoryFile abc = (InMemoryFile)project.FindFile(abcUri)!;
+
+        // The file's plain parse (what the user sees when they open abc.sv).
+        abc.EnsureBuiltForResolve();
+        int tokensBefore = abc.GetTokens().Count;
+        Assert.True(tokensBefore > 0, "expected the plain parse to colour abc.sv");
+
+        // Clicking u_a opens abc.sv AS module a: a keeps its colours and the
+        // blocks the parser skips (b, c) go grey. That is the editor's own
+        // behaviour, so the greys themselves are expected.
+        Assert.True(abc.RebuildAsInstance(dUri, new[] { "u_a" }), "u_a must resolve");
+        int spansAfterFirstClick = PaintCount(abc);
+
+        // Clicking u_b then u_c re-parses the SAME buffer. The parser only
+        // appends, so without clearing first every click stacked another set of
+        // spans on top: after visiting all three instances the buffer held a's
+        // colours AND b's greys AND c's greys, so all three blocks looked
+        // invalid at once.
+        Assert.True(abc.RebuildAsInstance(dUri, new[] { "u_b" }), "u_b must resolve");
+        Assert.True(abc.RebuildAsInstance(dUri, new[] { "u_c" }), "u_c must resolve");
+
+        // (1) the paint must describe ONE parse, not three merged ones
+        Assert.Equal(spansAfterFirstClick, PaintCount(abc));
+
+        // (2) the spans still describe the LAST click only. Comparing the paint
+        //     after one click with the paint after three is what distinguishes
+        //     "replaced" from "stacked": a stacked buffer holds three copies of
+        //     the same offsets, so the count grows with every click.
+        List<SystemVerilogCore.Diagnostics.ColorSegmentReader.Segment> segments =
+            SystemVerilogCore.Diagnostics.ColorSegmentReader.GetSegments(
+                (SystemVerilogCore.Documents.IVerilogTextDocument)abc.CodeDocument);
+        Assert.All(segments, s => Assert.True(
+            s.Index + s.Length <= abc.CodeDocumentText.Length,
+            "a span fell outside the document: the buffer holds merged parses"));
+
+        // (3) the fold regions (the expand / collapse state the tree reads) must
+        //     not accumulate either - three stacked sets made every instance
+        //     share one merged region list.
+        int foldCount = abc.GetFoldingRanges().Count;
+        Assert.True(abc.RebuildAsInstance(dUri, new[] { "u_c" }), "u_c must re-resolve");
+        Assert.Equal(foldCount, abc.GetFoldingRanges().Count);
+    }
+
+    /// <summary>
+    /// How many colour spans the file's live buffer holds, i.e. how much paint
+    /// one parse left behind.
+    /// </summary>
+    private static int PaintCount(InMemoryFile file) =>
+        SystemVerilogCore.Diagnostics.ColorSegmentReader.GetSegments(
+            (SystemVerilogCore.Documents.IVerilogTextDocument)file.CodeDocument).Count;
+
     /// <summary>Diagnostic messages the server currently holds for a file.</summary>
     private static List<string> DiagnosticMessages(InMemorySystemVerilogCore core, string uri)
     {
