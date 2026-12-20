@@ -286,6 +286,52 @@ public class WebviewScriptTests
     }
 
     /// <summary>
+    /// The Messages pane must never end a failure in a bare <c>return</c>: a
+    /// blank pane is indistinguishable from "there are no diagnostics", which is
+    /// what made the reported "stays on waiting, shows nothing" impossible to
+    /// diagnose.
+    /// </summary>
+    /// <remarks>
+    /// Two things are pinned. (1) Every failure path paints an explanation with
+    /// the server's own node vocabulary (<c>showProblem</c>). (2) A tree the
+    /// server answered with is PARKED until the webview confirms it is live,
+    /// instead of being posted into a webview that has not loaded (VS Code drops
+    /// such a message). Parking is what makes the pane order-independent rather
+    /// than dependent on winning a race.
+    /// </remarks>
+    [Fact]
+    public void MessagesPane_ReportsFailuresAndParksTheTreeUntilTheWebviewIsLive()
+    {
+        string pane = StripComments(ReadScript("messageView.js"));
+
+        // failures are surfaced, not swallowed
+        Assert.Contains("showProblem", pane);
+        Assert.Contains("rtl/ui/open failed", pane);
+
+        // the tree is parked until the handshake, then flushed
+        Assert.Contains("pendingTree", pane);
+        Assert.Contains("webviewReady", pane);
+        Assert.Contains("this.paint(", pane);
+
+        // The only direct post may be the one INSIDE paint (behind the gate).
+        // Any other would bypass the parking and reintroduce the race.
+        int posts = CountOccurrences(pane, "webview.postMessage({ type: 'render'");
+        Assert.True(posts == 1,
+            "expected exactly one render post (inside paint), found " + posts);
+    }
+
+    private static int CountOccurrences(string text, string needle)
+    {
+        int count = 0, index = 0;
+        while ((index = text.IndexOf(needle, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += needle.Length;
+        }
+        return count;
+    }
+
+    /// <summary>
     /// Clicking an RTL Hierarchy instance re-parses the opened document AS that
     /// instance. The TEXT does not change, so VS Code would never re-request the
     /// semantic tokens on its own: the editor kept the colours of whichever
