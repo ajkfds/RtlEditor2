@@ -285,6 +285,30 @@ public class WebviewScriptTests
         Assert.Contains("document.body.focus()", text);
     }
 
+    /// <summary>
+    /// The renderer must tell its host that it is live, and the Messages pane
+    /// must wait for that before posting a tree.
+    /// </summary>
+    /// <remarks>
+    /// The pane builds its document with an EMPTY tree and then asks the server
+    /// for one. A <c>postMessage</c> that reaches a webview before its script has
+    /// run is dropped by VS Code, so posting the first tree from the extension
+    /// host alone raced the webview's load: the pane stayed blank ("waiting")
+    /// while the server answered <c>rtl/ui/open</c> correctly. The handshake is
+    /// what makes the "now you may send me a tree" point explicit.
+    /// </remarks>
+    [Fact]
+    public void Renderer_AnnouncesReadinessAndTheMessagesPaneWaitsForIt()
+    {
+        string renderer = StripComments(ReadScript("uiRenderer.js"));
+        Assert.Contains("type: 'ready'", renderer);
+
+        string pane = StripComments(ReadScript("messageView.js"));
+        Assert.Contains("message.type === 'ready'", pane);
+        // the first fetch must be driven by that handshake
+        Assert.Contains("this.refresh()", pane);
+    }
+
     // ------------------------------------------------------------------
     // bracket counting (regex / template literals aware)
     // ------------------------------------------------------------------

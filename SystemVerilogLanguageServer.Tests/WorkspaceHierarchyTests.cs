@@ -2220,45 +2220,42 @@ public class WorkspaceHierarchyTests : IDisposable
         InMemoryProject project = core.GetOrCreateProject("default");
         InMemoryFile abc = (InMemoryFile)project.FindFile(abcUri)!;
 
-        // The file's plain parse (what the user sees when they open abc.sv).
+        // The file's plain parse (what the user sees when they open abc.sv):
+        // every block is parsed, so every block is highlighted.
         abc.EnsureBuiltForResolve();
-        int tokensBefore = abc.GetTokens().Count;
-        Assert.True(tokensBefore > 0, "expected the plain parse to colour abc.sv");
+        Assert.True(abc.GetTokens().Count > 0, "expected the plain parse to colour abc.sv");
+        Assert.Equal(new[] { "a", "b", "c" }, ColouredModuleNames(abc));
 
-        // Clicking u_a opens abc.sv AS module a: a keeps its colours and the
-        // blocks the parser skips (b, c) go grey. That is the editor's own
-        // behaviour, so the greys themselves are expected.
-        Assert.True(abc.RebuildAsInstance(dUri, new[] { "u_a" }), "u_a must resolve");
-        int spansAfterFirstClick = PaintCount(abc);
+        // Parsing the file AS one of its blocks must not invalidate the others.
+        //
+        // The skipped siblings used to be painted Inactivated (the grey the
+        // editor uses for a disabled generate branch) and recorded as a fold
+        // region with defaultClose: true. Because the result describes ONE
+        // block, the siblings' greys landed in the document the user was
+        // looking at, so only the parsed block kept its colours - and every
+        // instance of the file shared the same collapsed block.
+        foreach (string blockName in new[] { "a", "b", "c" })
+        {
+            Assert.True(abc.RebuildAsInstance(dUri, new[] { "u_" + blockName }),
+                $"u_{blockName} must resolve");
 
-        // Clicking u_b then u_c re-parses the SAME buffer. The parser only
-        // appends, so without clearing first every click stacked another set of
-        // spans on top: after visiting all three instances the buffer held a's
-        // colours AND b's greys AND c's greys, so all three blocks looked
-        // invalid at once.
-        Assert.True(abc.RebuildAsInstance(dUri, new[] { "u_b" }), "u_b must resolve");
-        Assert.True(abc.RebuildAsInstance(dUri, new[] { "u_c" }), "u_c must resolve");
+            List<SystemVerilogCore.Diagnostics.ColorSegmentReader.Segment> segments =
+                SystemVerilogCore.Diagnostics.ColorSegmentReader.GetSegments(
+                    (SystemVerilogCore.Documents.IVerilogTextDocument)abc.CodeDocument);
 
-        // (1) the paint must describe ONE parse, not three merged ones
-        Assert.Equal(spansAfterFirstClick, PaintCount(abc));
+            // (1) nothing is greyed out: no block is "invalid"
+            Assert.DoesNotContain(segments,
+                s => s.Type == SystemVerilogCore.Documents.VerilogColorType.Inactivated);
 
-        // (2) the spans still describe the LAST click only. Comparing the paint
-        //     after one click with the paint after three is what distinguishes
-        //     "replaced" from "stacked": a stacked buffer holds three copies of
-        //     the same offsets, so the count grows with every click.
-        List<SystemVerilogCore.Diagnostics.ColorSegmentReader.Segment> segments =
-            SystemVerilogCore.Diagnostics.ColorSegmentReader.GetSegments(
-                (SystemVerilogCore.Documents.IVerilogTextDocument)abc.CodeDocument);
-        Assert.All(segments, s => Assert.True(
-            s.Index + s.Length <= abc.CodeDocumentText.Length,
-            "a span fell outside the document: the buffer holds merged parses"));
+            // (2) the block that is highlighted is the CLICKED one. Clicking
+            //     u_b must highlight module b, not always module a.
+            List<string> colouredBlocks = ColouredModuleNames(abc);
+            Assert.Equal(new[] { blockName }, colouredBlocks);
 
-        // (3) the fold regions (the expand / collapse state the tree reads) must
-        //     not accumulate either - three stacked sets made every instance
-        //     share one merged region list.
-        int foldCount = abc.GetFoldingRanges().Count;
-        Assert.True(abc.RebuildAsInstance(dUri, new[] { "u_c" }), "u_c must re-resolve");
-        Assert.Equal(foldCount, abc.GetFoldingRanges().Count);
+            // (3) the skipped siblings are not fold regions, so the instances do
+            //     not share one collapsed block
+            Assert.DoesNotContain(abc.GetFoldingRanges(), f => f.Name == "b" || f.Name == "c");
+        }
     }
 
     /// <summary>
@@ -2268,6 +2265,37 @@ public class WorkspaceHierarchyTests : IDisposable
     private static int PaintCount(InMemoryFile file) =>
         SystemVerilogCore.Diagnostics.ColorSegmentReader.GetSegments(
             (SystemVerilogCore.Documents.IVerilogTextDocument)file.CodeDocument).Count;
+
+    /// <summary>
+    /// The names of the modules whose <c>module</c> keyword carries the keyword
+    /// colour in the file's live buffer.
+    /// </summary>
+    /// <remarks>
+    /// A parse restricted to one building block only parses that block, so only
+    /// its <c>module</c> keyword gets painted. Reading the name back is what
+    /// tells "the clicked block is highlighted" from "always the first block is
+    /// highlighted".
+    /// </remarks>
+    private static List<string> ColouredModuleNames(InMemoryFile file)
+    {
+        List<string> names = new();
+        string text = file.CodeDocumentText;
+        foreach (var segment in SystemVerilogCore.Diagnostics.ColorSegmentReader.GetSegments(
+            (SystemVerilogCore.Documents.IVerilogTextDocument)file.CodeDocument))
+        {
+            if (segment.Type != SystemVerilogCore.Documents.VerilogColorType.Keyword) continue;
+            if (segment.Index + segment.Length > text.Length) continue;
+            if (text.Substring(segment.Index, segment.Length) != "module") continue;
+
+            // the identifier that follows "module"
+            int index = segment.Index + segment.Length;
+            while (index < text.Length && char.IsWhiteSpace(text[index])) index++;
+            int start = index;
+            while (index < text.Length && (char.IsLetterOrDigit(text[index]) || text[index] == '_')) index++;
+            if (index > start) names.Add(text.Substring(start, index - start));
+        }
+        return names;
+    }
 
     /// <summary>Diagnostic messages the server currently holds for a file.</summary>
     private static List<string> DiagnosticMessages(InMemorySystemVerilogCore core, string uri)
