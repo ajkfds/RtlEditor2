@@ -195,6 +195,18 @@
     (2) ドロップダウンに前回のワークスペースが出る (3) `+ New` → 送信 → 再起動してセッションクリックで継続
     を確認する
 
+- **左ペイン (WorkspaceTreeView) の行間が広すぎる → 修正完了 (実測 32px → 15px)**
+  - 原因は **2 つ**。stock `TreeView` の Fluent 既定 (タッチ向けの
+    `Padding` / `MinHeight` / 1px `BorderThickness`) と、**遅延読み込み用プレースホルダ行が
+    空白行として見えていた**こと (折り畳みフォルダの下に毎回 1 行空く)
+  - **★ 罠**: `BorderThickness` は **`TreeViewItem` 自身**で 0 にする必要がある。
+    テンプレートの `Border#PART_LayoutRoot` を狙った Setter は **`TemplateBinding` に負けて無音で無視**
+    される (2px 残って気づいた)
+  - 参考元 `NavigateView` は `ListBox` + `RowHeight = FontSize * 1.2` (=14.4px) で詰めている
+  - **実測 (Avalonia.Headless プローブ)**: リーフ行 **32.0px → 15.0px**、プレースホルダ行 0、
+    参考元の 14.4px にほぼ一致。プローブは削除済み
+  - コミット: SimpleLLMAgent `c26dbe1`
+
 - **★ 罠 (自分で作った MSB3541 で VS のビルドを壊した) → 復旧済み**
   - **症状**: Visual Studio だけが
     `MSB3541: Files は無効な値 "D:\...\SimpleLLMAgent\SourceSimpleLLMSimpleLLMAgent....checkbuild_tmp3 -p:BaseIntermediateOutputPath=...\net10.0\Avalonia.Base.dll" を含んでいます`
