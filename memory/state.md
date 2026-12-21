@@ -195,6 +195,26 @@
     (2) ドロップダウンに前回のワークスペースが出る (3) `+ New` → 送信 → 再起動してセッションクリックで継続
     を確認する
 
+- **★ 罠 (自分で作った MSB3541 で VS のビルドを壊した) → 復旧済み**
+  - **症状**: Visual Studio だけが
+    `MSB3541: Files は無効な値 "D:\...\SimpleLLMAgent\SourceSimpleLLMSimpleLLMAgent....checkbuild_tmp3 -p:BaseIntermediateOutputPath=...\net10.0\Avalonia.Base.dll" を含んでいます`
+    で失敗。`dotnet build` は **0 errors** で通る
+  - **原因**: 実行中アプリが `bin` をロックしていたため `-p:OutputPath=...` に退避してビルドしたが、
+    途中で **シェルのクォートが壊れたコマンド** を実行し、
+    `D:SourceSimpleLLM...` という **`:` を含む不正な名前のパス**が出力先として解釈された。
+    MSBuild はそれを `obj/Debug/net10.0/SimpleLLMAgent.csproj.FileListAbsolute.txt` に
+    **出力済みファイル一覧として 131 行記録**した
+  - **★ なぜ `dotnet build` では再現しないか**: `FileListAbsolute.txt` は `IncrementalClean` が
+    「過去に生成した出力」を覚えるための記録で、**古いエントリがビルドをまたいで残る**。
+    VS は `AssignTargetPaths` でこの一覧を評価するため、不正パスで MSB3541 になる
+  - **復旧**: `git -C SimpleLLMAgent clean -xfd -- obj` で `obj` を捨てて再生成。
+    壊れた文字列は**このファイル 1 つにしか存在しない**ことを検索で確認済み
+  - **検証**: Debug/Release 両方で `-t:Rebuild` **0 errors**、`obj` に壊れた文字列が**再発しない**ことを確認
+  - **★ 教訓**: 稼働中アプリのロックを避けるための `-p:OutputPath=` 退避は、
+    **必ず引用符なしの単純な値**で 1 回だけ実行する。値に `:` や空白が入ると不正パスになり、
+    `obj` の `FileListAbsolute.txt` に**永続的なゴミとして残る**
+  - **暫定防御**: `SimpleLLMAgent/.gitignore` に `....checkbuild_tmp*/` を追加済み (スクラッチ出力を追跡しない)
+
 ## 直近の修正 (完了)
 
 - **複数 module ファイルを他ファイルから instance 化すると、全 instance が invalid 表示になり
