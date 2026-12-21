@@ -161,6 +161,40 @@
     `Show Menu...` は再生成なしで即反映される
 
 
+## 直近の修正 (完了・SimpleLLMAgent)
+
+- **SimpleLLMAgent にワークスペース設定・セッション保存・左右ペインを追加 → 完了**
+  (ビルド 0 errors、ストレージ層は使い捨てプローブで 26 項目検証、コミット済み)
+  - ユーザ要求: `.agent/.setup` に agentSetting.json 形式で設定 / ワークスペース履歴をドロップダウンで選択 /
+    左ペインにフォルダ・ファイルツリー (RtlEditor の NavigateView を参考) / 右ペインにセッションリスト /
+    1 chat = 1 セッションで `.agent/sessions` 下に保存 / セッションクリックで履歴切替・途中から継続
+  - **★ 設計判断 (ワークスペース履歴だけはワークスペース内に置けない)**: ドロップダウンは
+    **ワークスペースを選ぶ前に**埋める必要があるため、履歴は `%APPDATA%\SimpleLLMAgent\agentSetting.json`
+    (同一スキーマ) に置き、`.agent` 側はそのワークスペース固有の設定に使う
+  - **★ `StartSessionAsync` を新設した理由**: 既存 `ResetAsync` は base prompt を
+    **実際の LLM turn として送信**する。新規セッションでこれをやると **1 リクエスト無駄に消費**し、
+    偽の turn が履歴に残る。→ base prompt を**バックエンド履歴に直接 seed** し、表示だけする
+  - **★ `OpenSessionAsync` は tool call id の続き番号を復元する**: `AdvanceCounterFromToolResults` を
+    読み込んだメッセージに適用。しないと再起動後に id が 0 に戻り単調増加が壊れる
+  - **★ セッションフォルダに `session.json` が無くても一覧に出す**: メッセージは無事なのに
+    メタデータだけ壊れた場合、隠すと会話が無音で失われる
+  - **★ 壊れた設定でアプリを止めない**: 読めない / JSON 不正は既定値 + 1 行ログ (`.setup.yaml` と同じ方針)
+  - **★ ツリーは stock `TreeView` + 遅延読み込み**: NavigateView の `TreeControl` は
+    `AjkAvaloniaLibs` 依存を持ち込むため、`FileTreeNode.IsExpanded` で子を読む形に置き換え。
+    プレースホルダ子ノードは展開矢印を描かせるためだけに存在し、行は非表示にする
+  - ファイル: `Storage/AgentPaths|AgentSettings|AgentSettingsStore|AgentSession|AgentSessionStore.cs` /
+    `Views/WorkspaceTreeView.axaml(.cs)` / `Views/SessionListView.axaml(.cs)` /
+    `MainWindow.axaml(.cs)` 全面更新 / `LLM/ChatControl.axaml.cs` (StartSessionAsync・OpenSessionAsync・
+    ClearItems・InputText・MessagesSaved・UserCommandSent)
+  - **検証の実際**: `dotnet build` **0 errors** (12 警告は既存ファイル由来で本作業と無関係)。
+    ストレージ層は Avalonia 非依存なので使い捨てコンソールプロジェクトで直接実行し **26 項目すべて PASS**
+    (パス配置 / 履歴 20 件上限・重複排除・先頭移動 / 設定ラウンドトリップ / 破損ファイルのフォールバック /
+    セッション作成・一覧順・孤立フォルダ / タイトル短縮 / メタデータラウンドトリップ)。プローブは削除済み
+  - コミット: SimpleLLMAgent `d43c7c0`
+  - **未検証**: 実機 (GUI) での動作確認。次は (1) 起動時に `.agent/.setup/agentSetting.json` が出来る
+    (2) ドロップダウンに前回のワークスペースが出る (3) `+ New` → 送信 → 再起動してセッションクリックで継続
+    を確認する
+
 ## 直近の修正 (完了)
 
 - **複数 module ファイルを他ファイルから instance 化すると、全 instance が invalid 表示になり
