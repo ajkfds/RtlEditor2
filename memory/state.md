@@ -167,9 +167,30 @@
   | 段 | 要求 | 状態 |
   |---|---|---|
   | **S-1** | パラメータ別依存の収集 | **完了** (`1feca85` / テスト `5280d6a`) |
-  | S-2 | 再解析 API の改善・公開 (`rtl/prepareAnalysis` + in-flight 合流) | 未着手 |
+  | **S-2** | 再解析 API の改善・公開 | **完了** (`a7e586f` / テスト `fa4a5d3`) |
   | S-3 | 起動タイムアウト対策 (initialize 分離 + 状態機械) | 未着手 |
   | S-4 | プロジェクト設定の拡張口 (`IProjectInitializer`) | 未着手 |
+
+- **S-2 完了内容**: `rtl/prepareAnalysis` を新設し、解析待ちを 1 箇所に集約
+  - `Server/AnalysisPreparation.cs` (新規): `(project, scope)` をキーにした
+    **in-flight タスク表**で合流。`GetOrAdd` の「作ったか/合流したか」で
+    **owner だけがエントリを削除**する (他人のエントリを消すと 3 人目が重複起動する)
+  - `rtl/prepareAnalysis { uri, scope }` → `{ state, filesTotal, filesParsed, filesPending, durationMs }`。
+    **state を推測せず報告**する (`partial` を返せることが重要:
+    不完全な file list を完全であるかのように出さないため)
+  - `ResolveHierarchyMenuFile` も `AnalysisPreparation` 経由に変更
+    → 標準 setup 行と wrapper 独自行が**同じ pass を共有**
+  - **★ 二重走査しないことを「構造」で保証**: `EnsureProjectBuilt` の呼び出し元は
+    **`AnalysisPreparation.cs` と定義元 `InMemorySystemVerilogCore.cs` の 2 つだけ**。
+    テスト `WorkspaceParse_HasASingleCallSite` がこれを固定し、
+    **`LspHandler.cs` に呼び出しを足すと失敗する**ことを実証済み
+  - `WrapperContribution_HasNoParsePassOfItsOwn`: wrapper 側が独自の parse 管理を
+    持たないことも構造で固定
+  - **★ 挙動テストでは検出できない種類の要求**だった (2 つの待ちが両方成功し
+    file list も正しくなるため、症状は「無駄な仕事」だけ) → 構造テストが必要
+  - **検証**: `PrepareAnalysisTests` **6 合格** / 全体 **413 合格 / 8 失敗**
+    (8 件は S-1 と同じ既知の環境依存のみ、regression なし)
+  - コミット: SystemVerilogLanguageServer `a7e586f` / Tests `fa4a5d3`
 
 - **S-1 完了内容**: `SimulationSetup` のメモ化キーにパラメータ上書きを追加
   - **原因**: `visitedKey` が「プロジェクト + ファイル + モジュール名」だけで、
