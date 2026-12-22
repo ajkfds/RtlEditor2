@@ -217,6 +217,70 @@ public class PrepareAnalysisTests : IDisposable
         Assert.Empty(offenders);
     }
 
+    /// <summary>
+    /// The tree waits for the SCAN, not for the parse.
+    /// </summary>
+    /// <remarks>
+    /// This is the split the timeout fix depends on: listing a directory tree is
+    /// cheap, so the file list is ready when initialize returns; parsing is what
+    /// took minutes. A large workspace is therefore parsed in the background, and
+    /// the tree must still answer immediately - waiting for the parse there would
+    /// put the original blocking behaviour back, one request later.
+    /// </remarks>
+    [Fact]
+    public void Hierarchy_DoesNotWaitForTheBackgroundParse()
+    {
+        // Over the eager-parse threshold, so the parse really is backgrounded.
+        Directory.CreateDirectory(Path.Combine(_root, "src"));
+        for (int i = 0; i < 260; i++)
+        {
+            File.WriteAllText(
+                Path.Combine(_root, "src", "m" + i + ".sv"),
+                "module m" + i + "; leaf u_leaf(); endmodule\n");
+        }
+
+        LspHandler handler = CreateInitializedHandler();
+
+        System.Diagnostics.Stopwatch stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        // No expandToken: that is the workspace top level.
+        JsonElement result = Request(handler, "rtl/hierarchy", new { });
+        stopwatch.Stop();
+
+        // The scan is done, so the folder is listed...
+        Assert.True(result.GetProperty("nodes").GetArrayLength() > 0,
+            "the top level must list the scanned folder");
+        // ...and it did not wait for 260 parses.
+        Assert.True(stopwatch.ElapsedMilliseconds < 3000,
+            "the tree must not wait for the background parse (took "
+            + stopwatch.ElapsedMilliseconds + " ms)");
+    }
+
+    /// <summary>
+    /// A workspace with no root reported still answers the tree immediately.
+    /// </summary>
+    /// <remarks>
+    /// The "no roots" path returns before the scan starts, so nothing would ever
+    /// set the scan-settled flag - which left every tree request blocked until
+    /// the wait's timeout. A single opened file (File &gt; Open File, no folder) is
+    /// exactly that case.
+    /// </remarks>
+    [Fact]
+    public void Hierarchy_WithNoWorkspaceRoot_DoesNotBlock()
+    {
+        LspHandler handler = new(new InMemorySystemVerilogCore());
+        using JsonDocument doc = JsonDocument.Parse(
+            "{\"processId\":1,\"capabilities\":{}}");
+        handler.TryHandleRequest("initialize", doc.RootElement, default, out _);
+
+        System.Diagnostics.Stopwatch stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        Request(handler, "rtl/hierarchy", new { });
+        stopwatch.Stop();
+
+        Assert.True(stopwatch.ElapsedMilliseconds < 3000,
+            "a workspace with no root must not block the tree (took "
+            + stopwatch.ElapsedMilliseconds + " ms)");
+    }
+
     /// <summary>Locates the wrapper's source directory, or throws.</summary>
     private static string FindWrapperSourceDirectory()
     {
