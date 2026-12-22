@@ -169,7 +169,25 @@
   | **S-1** | パラメータ別依存の収集 | **完了** (`1feca85` / テスト `5280d6a`) |
   | **S-2** | 再解析 API の改善・公開 | **完了** (`a7e586f` / テスト `fa4a5d3`) |
   | **S-3** | 起動タイムアウト対策 | **完了** (`0578e23` + `6ef60b7` / テスト `89fe05b`) |
-  | S-4 | プロジェクト設定の拡張口 (`IProjectInitializer`) | 未着手 |
+  | **S-4** | プロジェクト設定の拡張口 | **完了** (`55d6ba0` / Wrapper `b2ccaa0` / テスト `6ea8448`) |
+
+- **S-4 完了内容**: `IProjectInitializer` を継ぎ目として追加
+  - `IProjectInitializer.ProjectInitialized(IVerilogProject)` を
+    `LspServerOptions.ProjectInitializer` で渡す。**`GetOrCreateProject` が実際に
+    生成したときだけ 1 回**呼ぶ (既存プロジェクトの再取得では呼ばない =
+    生きている parse 結果を設定変更で壊さない)
+  - **★ なぜ設定ファイルではなく C# か**: systemtask パーサは**デリゲート**なので
+    YAML に書けない。宣言的な部分(区切り文字・コマンド語・タスク名)は YAML、
+    デリゲートは C# という分担にした (既存の「宣言的設定はデータ、ロジックは C#」と同じ)
+  - Wrapper: `projects:` セクション (`"*"` が既定、プロジェクト名が上書き、
+    **フィールド単位でマージ**)。`WrapperProjectInitializer` が適用
+  - **★ 罠**: `AnnotationCommands` のフィールドは `Unused` / `ToolOption` があり、
+    `Project` は**無い**。ロール名の対応を実装と突き合わせて修正
+  - **★ 無音で効かないのを防ぐ**: 未知のロール名・存在しないプロジェクト名は
+    **警告ログ**を出す
+  - 設定は**プロジェクト生成時のみ**適用。変更にはサーバ再起動が必要 (仕様として明記)
+  - **検証**: `ProjectInitializerTests` **8 合格** / 全体 **423 合格 / 8 失敗**
+    (既知の環境依存のみ、regression なし)
 
 - **S-3 完了内容**: 走査待ちと parse 待ちを分離
   - `WorkspaceAnalysisState`(idle/scanning/parsing/ready/failed + file 数)と
