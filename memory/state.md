@@ -168,8 +168,28 @@
   |---|---|---|
   | **S-1** | パラメータ別依存の収集 | **完了** (`1feca85` / テスト `5280d6a`) |
   | **S-2** | 再解析 API の改善・公開 | **完了** (`a7e586f` / テスト `fa4a5d3`) |
-  | S-3 | 起動タイムアウト対策 (initialize 分離 + 状態機械) | 未着手 |
+  | **S-3** | 起動タイムアウト対策 | **一部完了** (`0578e23`)。状態機械と進捗通知は実装済み、**initialize からの走査分離は未達** |
   | S-4 | プロジェクト設定の拡張口 (`IProjectInitializer`) | 未着手 |
+
+- **S-3 の現状 (重要・要判断)**
+  - **完了**: `WorkspaceAnalysisState`(idle/scanning/parsing/ready/failed + file 数)と
+    `rtl/workspaceStateChanged` 通知。`initialized` 後に push 開始
+    (応答前の push は VS Code が捨てるため)。**413 合格 / 8 失敗で regression なし**
+  - **未達**: `initialize` からの走査分離。**試したが 12 件の既存テストが壊れた**
+    - 壊れたテスト: `WorkspaceHierarchyTests` の大半 + `IncludeResolutionTests` 2 件 +
+      `StandardLspFeatureTests` 1 件。いずれも **「initialize が返った時点で parse 済み」**を前提にしている
+    - **原因**: `rtl/hierarchy` / `rtl/reparse` / `rtl/hierarchyMenuInvoke` は
+      `project.Files` と parse 結果を直接読み、準備完了を待たない
+    - `AnalysisPreparation` 経由で待たせると、今度は **`Scope.Project` の待ちが
+      テスト間で干渉**し、別のテスト(`OutputPorts_DrivingTheSameNet_IsReported` 等)が落ちた
+  - **★ 次に必要なこと (設計判断)**: 「initialize を待たせない」と
+    「request が完全な parse を見る」を両立させるには、**`rtl/hierarchy` 系の全要求を
+    共通 API に通す**必要がある。ただしそれは S-2 の `AnalysisPreparation` を
+    **`Scope.File` で呼ぶ**形では足りず、**走査完了だけを待つ軽量な待ち**を
+    別途用意する必要がある (走査は安い・parse は高い、を分ける)
+  - **★ 現状の妥協**: 走査・parse の同期/非同期の構造は**変えていない**
+    (小規模は initialize 内で parse)。タイムアウト対策としては**未完**
+  - コミット: SystemVerilogLanguageServer `0578e23`
 
 - **S-2 完了内容**: `rtl/prepareAnalysis` を新設し、解析待ちを 1 箇所に集約
   - `Server/AnalysisPreparation.cs` (新規): `(project, scope)` をキーにした
