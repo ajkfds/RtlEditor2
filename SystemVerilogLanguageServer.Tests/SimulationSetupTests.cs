@@ -83,6 +83,76 @@ namespace SystemVerilogLanguageServer.Tests
         }
 
         /// <summary>
+        /// Produces and records the parameter-overridden parses of the instances
+        /// <paramref name="top"/> writes, exactly as a host does when it expands
+        /// them.
+        /// </summary>
+        /// <remarks>
+        /// The parses are what the collector walks. They have to be produced
+        /// explicitly because a base parse evaluates the declared default and
+        /// <b>skips</b> the branch it does not select - the parser does not descend
+        /// into an inactive <c>generate</c> branch, so the WIDTH=8 side does not
+        /// exist anywhere until an instance parse creates it.
+        /// </remarks>
+        private static async Task ParseInstancesOfAsync(pluginVerilog.Data.VerilogFile top)
+        {
+            SystemVerilogCore.Verilog.ParsedDocument? topParsed =
+                ((SystemVerilogCore.Documents.IVerilogSourceFile)top).VerilogParsedResult
+                    as SystemVerilogCore.Verilog.ParsedDocument;
+            Assert.NotNull(topParsed?.Root);
+
+            CodeEditor2.Data.Project project = top.Project;
+            List<string> instantiatedModules = new();
+
+            foreach (SystemVerilogCore.Verilog.INamedElement element in topParsed!.Root!.NamedElements.Values)
+            {
+                if (element is not SystemVerilogCore.Verilog.BuildingBlocks.BuildingBlock block) continue;
+                foreach (SystemVerilogCore.Verilog.INamedElement inner in block.NamedElements.Values)
+                {
+                    if (inner is SystemVerilogCore.Verilog.Items.ModuleInstantiation instantiation)
+                    {
+                        instantiatedModules.Add(instantiation.SourceName);
+                    }
+                }
+            }
+            Assert.NotEmpty(instantiatedModules);
+
+            // Every distinct (module, overrides) pair the top writes gets its own
+            // parse, which is exactly what the editor does per expanded instance.
+            foreach (SystemVerilogCore.Verilog.INamedElement element in topParsed.Root.NamedElements.Values)
+            {
+                if (element is not SystemVerilogCore.Verilog.BuildingBlocks.BuildingBlock block) continue;
+                foreach (SystemVerilogCore.Verilog.INamedElement inner in block.NamedElements.Values)
+                {
+                    if (inner is not SystemVerilogCore.Verilog.Items.ModuleInstantiation instantiation) continue;
+
+                    // The parse has to be registered on the SAME file object the
+                    // definition namespace holds: the instance cache lives on the
+                    // file, so registering it on a fresh object would leave the
+                    // collector's lookup (through the namespace) empty.
+                    SystemVerilogCore.Verilog.IVerilogParserSettings? settings =
+                        project.ProjectProperties[pluginVerilog.Plugin.StaticID]
+                            as SystemVerilogCore.Verilog.IVerilogParserSettings;
+                    if (settings == null) continue;
+
+                    object? resolved = settings.DefinitionNameSpace.GetFile(instantiation.SourceName);
+                    if (resolved is not pluginVerilog.Data.VerilogFile definitionFile) continue;
+
+                    string absolute = project.GetAbsolutePath(definitionFile.RelativePath);
+                    if (!File.Exists(absolute)) continue;
+
+                    SystemVerilogCore.Verilog.ParsedDocument? parsed =
+                        await pluginVerilog.CoreBridge.ParseEngine.ParseInstanceAsync(
+                            File.ReadAllText(absolute),
+                            definitionFile,
+                            instantiation.SourceName,
+                            instantiation.ParameterOverrides);
+                    Assert.NotNull(parsed);
+                }
+            }
+        }
+
+        /// <summary>
         /// A file that declares several building blocks (here: a package plus
         /// the top module) must still contribute the modules instantiated by
         /// the top module to the setup. file.Items holds one instance per
@@ -273,6 +343,87 @@ namespace SystemVerilogLanguageServer.Tests
             // an unknown building block is refused instead of silently walking
             // the first block
             Assert.Null(SystemVerilogCore.Data.SimulationSetup.Create(top, "does_not_exist"));
+        }
+
+        /// <summary>
+        /// Two instances of the same module with DIFFERENT parameter overrides
+        /// must both contribute the files their own <c>generate</c> branch reaches.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The traversal memoises walked subtrees so a second instance path does
+        /// not repeat the work. That key used to name only the file and the
+        /// building block, so <c>u_wide</c> (WIDTH=8) hit the entry memoised for
+        /// <c>u_narrow</c> (WIDTH=4) and its whole subtree was skipped: the file
+        /// that only the WIDTH=8 branch instantiates was missing from the compile
+        /// list. The key now carries the parameter overrides, which is what this
+        /// test pins down.
+        /// </para>
+        /// <para>
+        /// Reverting the fix makes this test fail with only one of the two branch
+        /// files collected.
+        /// </para>
+        /// </remarks>
+        [Fact]
+        public async Task ParameterDependentGenerateBranches_AreBothCollected()
+        {
+            EnsurePluginRegistered();
+
+            CodeEditor2.Data.Project project = CreateProject("simsetup_params", _root);
+
+            await CreateParsedFile(project, "narrow.sv",
+                """
+                module narrow;
+                endmodule
+                """);
+
+            await CreateParsedFile(project, "wide.sv",
+                """
+                module wide;
+                endmodule
+                """);
+
+            // The child selects a different dependency per WIDTH.
+            await CreateParsedFile(project, "child.sv",
+                """
+                module child #(parameter int WIDTH = 4) ();
+                  generate
+                    if (WIDTH == 4) begin : g_narrow
+                      narrow u_narrow();
+                    end else begin : g_wide
+                      wide u_wide();
+                    end
+                  endgenerate
+                endmodule
+                """);
+
+            // The top instantiates the SAME module twice, with different WIDTH.
+            pluginVerilog.Data.VerilogFile top = await CreateParsedFile(project, "top.sv",
+                """
+                module top;
+                  child #(.WIDTH(4)) u_narrow_inst();
+                  child #(.WIDTH(8)) u_wide_inst();
+                endmodule
+                """);
+
+            // The parameter-overridden parses are what the collector walks, and
+            // they only exist once they have been produced: the base parse of
+            // child.sv evaluates the default (WIDTH=4) and SKIPS the else branch
+            // entirely (GenerateBlock does not descend into an inactive branch),
+            // so the WIDTH=8 side is only reachable through an instance parse.
+            // A real host produces them on demand; the test produces both here.
+            await ParseInstancesOfAsync(top);
+
+            SystemVerilogCore.Data.SimulationSetup? setup =
+                SystemVerilogCore.Data.SimulationSetup.Create(top, "top");
+            Assert.NotNull(setup);
+
+            List<string> files = setup!.GetAllFiles()
+                .Select(f => f.FileRelativePath)
+                .ToList();
+
+            Assert.Contains(files, p => p.EndsWith("narrow.sv", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(files, p => p.EndsWith("wide.sv", StringComparison.OrdinalIgnoreCase));
         }
     }
 }
