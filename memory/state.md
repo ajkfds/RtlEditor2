@@ -168,28 +168,33 @@
   |---|---|---|
   | **S-1** | パラメータ別依存の収集 | **完了** (`1feca85` / テスト `5280d6a`) |
   | **S-2** | 再解析 API の改善・公開 | **完了** (`a7e586f` / テスト `fa4a5d3`) |
-  | **S-3** | 起動タイムアウト対策 | **一部完了** (`0578e23`)。状態機械と進捗通知は実装済み、**initialize からの走査分離は未達** |
+  | **S-3** | 起動タイムアウト対策 | **完了** (`0578e23` + `6ef60b7` / テスト `89fe05b`) |
   | S-4 | プロジェクト設定の拡張口 (`IProjectInitializer`) | 未着手 |
 
-- **S-3 の現状 (重要・要判断)**
-  - **完了**: `WorkspaceAnalysisState`(idle/scanning/parsing/ready/failed + file 数)と
+- **S-3 完了内容**: 走査待ちと parse 待ちを分離
+  - `WorkspaceAnalysisState`(idle/scanning/parsing/ready/failed + file 数)と
     `rtl/workspaceStateChanged` 通知。`initialized` 後に push 開始
-    (応答前の push は VS Code が捨てるため)。**413 合格 / 8 失敗で regression なし**
-  - **未達**: `initialize` からの走査分離。**試したが 12 件の既存テストが壊れた**
-    - 壊れたテスト: `WorkspaceHierarchyTests` の大半 + `IncludeResolutionTests` 2 件 +
-      `StandardLspFeatureTests` 1 件。いずれも **「initialize が返った時点で parse 済み」**を前提にしている
-    - **原因**: `rtl/hierarchy` / `rtl/reparse` / `rtl/hierarchyMenuInvoke` は
-      `project.Files` と parse 結果を直接読み、準備完了を待たない
-    - `AnalysisPreparation` 経由で待たせると、今度は **`Scope.Project` の待ちが
-      テスト間で干渉**し、別のテスト(`OutputPorts_DrivingTheSameNet_IsReported` 等)が落ちた
-  - **★ 次に必要なこと (設計判断)**: 「initialize を待たせない」と
-    「request が完全な parse を見る」を両立させるには、**`rtl/hierarchy` 系の全要求を
-    共通 API に通す**必要がある。ただしそれは S-2 の `AnalysisPreparation` を
-    **`Scope.File` で呼ぶ**形では足りず、**走査完了だけを待つ軽量な待ち**を
-    別途用意する必要がある (走査は安い・parse は高い、を分ける)
-  - **★ 現状の妥協**: 走査・parse の同期/非同期の構造は**変えていない**
-    (小規模は initialize 内で parse)。タイムアウト対策としては**未完**
-  - コミット: SystemVerilogLanguageServer `0578e23`
+    (応答前の push は VS Code が捨てるため。古い "scanning" が後から届くより届かない方がましなので、
+    キューに積まず現在状態を 1 回送る)
+  - **★ 設計の核心**: **2 種類の待ちを分けた**
+    | 待ち | 対象 | コスト | 使う場面 |
+    |---|---|---|---|
+    | **`WaitForScan`** | `project.Files` が揃うまで | 安い(ディレクトリ列挙) | `rtl/hierarchy` のツリー構築 |
+    | **`PrepareAsync`** | 全ファイルの parse 完了 | 高い | `rtl/prepareAnalysis`、setup 行 |
+  - **★ 最初の試みが 12 件のテストを壊した理由**: 両者を混同した。
+    ツリー側で parse を待つと**元のブロッキングが 1 リクエスト後に戻る**。
+    setup 側で走査だけ待つと**短いファイル一覧を無音で返す**
+  - **★ 罠 1 (`_scanSettled` の設定漏れ)**: `_workspaceRoots` が空のとき
+    (rootUri 無しで単一ファイルを開いた場合)は**走査の前に return** するため、
+    フラグが立たず**全ツリー要求が 30 秒タイムアウト**した
+    (`TopLevel_IsFast_EvenWithManySourceFiles` が 533ms → 30s)。
+    **テストで発見**。`finally` と no-roots 経路の両方で設定するよう修正
+  - **★ 罠 2 (走査中の例外)**: 走査が例外を投げると同じ形でタイムアウトする。
+    同じく `finally` で保証
+  - **検証**: 全体 **413 合格 / 8 失敗**(既知の環境依存のみ、**regression なし**)。
+    新テスト 2 件: 260 ファイル(閾値超え)でもツリーが 3 秒以内 /
+    root 無しでもブロックしない
+  - コミット: SystemVerilogLanguageServer `0578e23` + `6ef60b7` / Tests `89fe05b`
 
 - **S-2 完了内容**: `rtl/prepareAnalysis` を新設し、解析待ちを 1 箇所に集約
   - `Server/AnalysisPreparation.cs` (新規): `(project, scope)` をキーにした
