@@ -161,6 +161,34 @@
     `Show Menu...` は再生成なしで即反映される
 
 
+## 進行中タスク: language server customize 4 要求 (S-1 完了)
+
+- **ユーザ合意済みの 4 要求** (S-1〜S-4 の順で実装)
+  | 段 | 要求 | 状態 |
+  |---|---|---|
+  | **S-1** | パラメータ別依存の収集 | **完了** (`1feca85` / テスト `5280d6a`) |
+  | S-2 | 再解析 API の改善・公開 (`rtl/prepareAnalysis` + in-flight 合流) | 未着手 |
+  | S-3 | 起動タイムアウト対策 (initialize 分離 + 状態機械) | 未着手 |
+  | S-4 | プロジェクト設定の拡張口 (`IProjectInitializer`) | 未着手 |
+
+- **S-1 完了内容**: `SimulationSetup` のメモ化キーにパラメータ上書きを追加
+  - **原因**: `visitedKey` が「プロジェクト + ファイル + モジュール名」だけで、
+    `sub #(.WIDTH(4))` と `sub #(.WIDTH(8))` が同一視され 2 つ目の subtree が skip された
+  - **★ 実装中に判明した重要事実 (前提が変わった)**: `GenerateBlock` は
+    **非選択分岐をパースせず読み飛ばす** (`GenerateBlock.cs` L125-145、
+    `word.Active == false` で `Inactivated` を塗って `MoveNext` するだけ)。
+    つまり **base parse には既定値側の分岐しか存在しない**。
+    → 「パラメータ違いのモジュール」を拾うには **instance parse が必須**で、
+    `ParseInstanceAsync` が作った結果を `GetInstancedParsedDocument` から引く形にした
+  - **★ 罠**: instance キャッシュは **ファイルオブジェクト単位**。テストで
+    新しい `VerilogFile` を作って登録しても、名前空間が持つファイルからは引けない
+    (1 往復デバッグを要した)
+  - 変更: `BuildVisitedKey`(キー生成)/ `FindInstanceParsedDocument`(キャッシュ引き)/
+    `SearchHier` に `instanceParse` 引数追加。**ホスト型を一切名指ししない**
+  - **検証**: `SimulationSetupTests` **6 合格**。**修正を戻すと wide.sv が欠けて失敗**することを実証。
+    全体 **407 合格 / 8 失敗** (8 件は既知の環境依存のみ、regression なし)
+  - コミット: SystemVerilogCore `1feca85` / Tests `5280d6a`
+
 ## 直近の修正 (完了・SimpleLLMAgent)
 
 - **SimpleLLMAgent にワークスペース設定・セッション保存・左右ペインを追加 → 完了**
